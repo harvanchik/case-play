@@ -16,7 +16,7 @@
 	<article class="mx-auto max-w-3xl border-2 border-stone-900 bg-white p-6 sm:p-10">
 		<a href="/" class="font-semibold underline">&larr; CasePlay.org</a>
 		<h1 class="mt-5 text-3xl font-bold">Cookie Policy</h1>
-		<p class="mt-2 text-sm text-stone-500">Last updated July 26, 2026</p>
+		<p class="mt-2 text-sm text-stone-500">Last updated November 11, 2026</p>
 
 		<h2 class="mt-7 text-xl font-bold">Essential storage</h2>
 		<p class="mt-2 leading-7">
@@ -32,6 +32,11 @@
 			signed-in CasePlay session; it does not contain your provider password or OAuth tokens.
 		</p>
 
+		<h2 class="mt-7 text-xl font-bold">Referee Announcement Practice</h2>
+		<p class="mt-2 leading-7">
+			Referee Announcement uses IndexedDB, with local storage as a fallback, to remember practiced outcomes for the requested practice feature.
+			Only the latest 1,000 variants are retained; older browser and account history is automatically removed. Signed-in practice history can be restored from your account.
+		</p>
 		<h2 class="mt-7 text-xl font-bold">Advertising choices</h2>
 		<p class="mt-2 leading-7">
 			Choosing <strong>Accept All Cookies</strong> permits Google AdSense to request personalized ads and use optional advertising storage where

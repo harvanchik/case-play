@@ -191,6 +191,16 @@ export const accountIdentities = sqliteTable(
 	]
 );
 
+export const refereePracticeProgress = sqliteTable(
+	'referee_practice_progress',
+	{
+		accountId: text('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+		exerciseKey: text('exercise_key').notNull(),
+		createdAt: text('created_at').notNull()
+	},
+	(table) => [primaryKey({ columns: [table.accountId, table.exerciseKey] })]
+);
+
 export const accountSessions = sqliteTable(
 	'caseplay_account_sessions',
 	{

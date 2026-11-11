@@ -17,7 +17,7 @@
 	<article class="mx-auto max-w-3xl border-2 border-stone-900 bg-white p-6 sm:p-10">
 		<a href="/" class="font-semibold underline">&larr; CasePlay.org</a>
 		<h1 class="mt-5 text-3xl font-bold">Privacy Policy</h1>
-		<p class="mt-2 text-sm text-stone-500">Last updated July 26, 2026</p>
+		<p class="mt-2 text-sm text-stone-500">Last updated November 11, 2026</p>
 
 		<p class="mt-6 leading-7">CasePlay.org is an educational service operated by Jake Harvanchik. It is not directed to children under 13.</p>
 
@@ -35,6 +35,14 @@
 			protect the service. If you choose to sign in, CasePlay stores your provider identity, provider-managed email address, first and last name,
 			account timestamps, session records, and diagrams you save to that account. CasePlay.org does not store provider passwords, access tokens, or
 			payment information.
+		</p>
+
+		<h2 class="mt-7 text-xl font-bold">Referee Announcement Practice</h2>
+		<p class="mt-2 leading-7">
+			Referee Announcement remembers practiced outcome identifiers in your browser using IndexedDB or local storage. When you are signed in, those
+			identifiers and their save times are stored with your account to avoid repeating recent variants across devices. Only the latest 1,000 variants
+			are retained in browser and account history; older entries are automatically removed. Account practice history is removed when your account is deleted; guest
+			history remains in that browser until you clear site data.
 		</p>
 
 		<h2 class="mt-7 text-xl font-bold">Purposes and Legal Bases</h2>

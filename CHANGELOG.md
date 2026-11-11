@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.6.0 — 2026-11-11
+
+### Across the App
+
+#### Added
+
+- Open Referee Announcement from the shared Other Tools menu to practice quick penalty announcements in a single-screen layout matching Case Plays.
+- Generate Traditional, Co-Rec, and Unified play outcomes with calling officials, penalty reports, referee signals, and announcements organized into timing, foul, outcome, down, and clock sections.
+- Practice one to four fouls. Random drills use one foul 60% of the time, two 30%, and three 10%; about 80% contain only live-ball fouls and 20% include dead-ball fouls. Disqualification situations appear about 5% of the time.
+- Use compatible foul combinations, select the most advantageous same-team live penalty, offset opposing live fouls, and enforce multiple dead-ball penalties with separate yardage-cancellation announcements. Try and Onside Conversion drills exclude interceptions and in-play possession changes.
+- Choose running-clock or two-minute practice, with clock restarts for accepted delay of game and illegal time conservation or consumption. Unified drills include dead interceptions, end-zone touchbacks, illegal advances and passes, and no-belt stoppages.
+- Hide announcement answers and yardage while keeping penalty decisions visible and signals blurred. Move between plays with buttons or keyboard shortcuts.
+- Remember the latest 1,000 variants in browser and account history to reduce repeats without retaining an unlimited practice history.
+
 ## v1.5.0 — 2026-11-06
 
 ### Play Builder
