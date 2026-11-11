@@ -1,6 +1,6 @@
 import { perceptualColorTransition } from './play-builder-color';
-import type { FreeStroke, Point } from './play-builder-scene';
-import type { Motion, PlayAnimation } from './play-builder-animation';
+import type { SceneStroke as FreeStroke, Point } from './play-builder-scene-model';
+import type { Motion, PlayAnimation } from './play-builder-animation-model';
 export type DrawingAnimation = {
 	id: number;
 	stepId: string;
@@ -45,7 +45,7 @@ export function revealDrawing(points: Point[], fraction: number): Point[] {
 	}
 	return result;
 }
-export function evaluateDrawings(strokes: FreeStroke[], animation: PlayAnimation, index: number, progress: number): FreeStroke[] {
+export function evaluateDrawings(strokes: FreeStroke[], animation: PlayAnimation, index: number, progress: number, resolveColor:(color:string)=>string=color=>(({red:'#ff1744',orange:'#ff6d00',yellow:'#ffea00',green:'#00ff66',cyan:'#00e5ff',blue:'#2979ff',purple:'#d500f9',white:'#ffffff',gray:'#9ca3af',black:'#000000'} as Record<string,string>)[color]??color)): FreeStroke[] {
 	const from = animation.steps[index],
 		to = animation.steps[index + 1];
 	const beforeIds = from.strokeIds ? new Set(from.strokeIds) : null,
@@ -79,8 +79,7 @@ export function evaluateDrawings(strokes: FreeStroke[], animation: PlayAnimation
         const fading=authored?.mode==='jump'&&authored.jumpEffect==='fade';
         const movement = (authored?.mode==='jump'||before&&authored?.mode==='instant') ? (jumpElapsed>=(fading?jumpLength/2:0)?1:0) : ease(Math.max(0,Math.min(1,(progress-timing.start)/(arrivalTime-timing.start))),timing.easing);
         const offset = before ? {x:source.x+(destination.x-source.x)*movement,y:source.y+(destination.y-source.y)*movement} : destination;
-        const palette:Record<string,string>={red:'#ff1744',orange:'#ff6d00',yellow:'#ffea00',green:'#00ff66',cyan:'#00e5ff',blue:'#2979ff',purple:'#d500f9',white:'#ffffff',gray:'#9ca3af',black:'#000000'};
-        const fromColor=palette[('color' in source?source.color:undefined)??stroke.color],toColor=palette[('color' in destination?destination.color:undefined)??stroke.color];
+        const fromColor=resolveColor(('color' in source?source.color:undefined)??stroke.color),toColor=resolveColor(('color' in destination?destination.color:undefined)??stroke.color);
         const colorProgress=authored?.mode==='jump'||authored?.mode==='instant'?movement:movement;
         const animationColor=perceptualColorTransition(fromColor,toColor,colorProgress);
         stroke = {...stroke,animationOpacity:fading&&jumpElapsed>=0&&jumpElapsed<jumpLength?Math.abs(2*jumpElapsed/jumpLength-1):1,animationColor,points:stroke.points.map(point=>({x:point.x+offset.x,y:point.y+offset.y}))};

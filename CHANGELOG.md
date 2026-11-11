@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.6.1 — 2026-11-11
+
+### Play Builder
+
+#### Changed
+
+- Consolidated animation, play management, saving, drafts, and export behavior to keep editing consistent while preserving existing saved football plays.
+
 ## v1.6.0 — 2026-11-11
 
 ### Across the App

@@ -37,31 +37,15 @@ export type PlayBuilderFieldSettings = {
 	fieldType: PlayBuilderFieldType;
 	fieldColor: PlayBuilderFieldColor;
 };
-export type Point = { x: number; y: number };
-export type FieldMarker = Point & { animationShadow?:Point & {scale?:number}; animationLabelOpacity?:number; animationColor?: string; colorFrom?: GuideColor; colorMix?: number; animationScale?: number; animationOpacity?: number; setupDefault?: boolean; name?: string; id: number; kind: MarkerKind; label?: string; sequence?: number; color?: GuideColor };
-export type FieldPath = {
- animationReveal?:number; animationColor?:string; animationOpacity?:number; animationScale?:number;
-	id: number;
-	kind: PathKind;
-	start: Point;
-	end: Point;
-	color: GuideColor;
-	style: GuideStyle;
-	startMarkerId?: number;
-	/** Optional sampled points for a free-drawn Run arrow. Straight paths omit this. */
-	points?: Point[];
-};
-export type FieldGuide = { animationColor?: string; colorFrom?: GuideColor; colorMix?: number; animationScale?: number; animationOpacity?: number; setupDefault?: boolean; name?: string; id: number; kind: GuideKind; x: number; color: GuideColor; style: GuideStyle; down?: DownMarkerValue };
-export type FreeStroke = { animationColor?: string; animationOpacity?: number; id: number; color: GuideColor; points: Point[]; width?: number };
-export type LayerType = 'guide' | 'path' | 'marker';
-export type LayerRef = { type: LayerType; id: number };
-export type PlayBuilderScene = {
-	markers: FieldMarker[];
-	paths: FieldPath[];
-	guides: FieldGuide[];
-	freeStrokes: FreeStroke[];
-	layerOrder: LayerRef[];
-};
+export type {Point} from './play-builder-scene-model';
+import type {Point,SceneMarker,ScenePath,SceneGuide,SceneStroke,SceneLayer,BuilderScene} from './play-builder-scene-model';
+export type FieldMarker=SceneMarker<MarkerKind,GuideColor,{setupDefault?:boolean;sequence?:number}>;
+export type FieldPath=ScenePath<PathKind,GuideColor>;
+export type FieldGuide=SceneGuide<GuideKind,GuideColor,{setupDefault?:boolean;down?:DownMarkerValue}>;
+export type FreeStroke=SceneStroke<GuideColor>;
+export type LayerType=SceneLayer['type'];
+export type LayerRef=SceneLayer;
+export type PlayBuilderScene=BuilderScene<FieldMarker,FieldPath,FieldGuide,FreeStroke>;
 
 // New marker kinds must be appended so existing compact marker indexes remain backward compatible.
 const markerKinds: MarkerKind[] = [

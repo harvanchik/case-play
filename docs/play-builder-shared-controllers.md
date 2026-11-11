@@ -4,6 +4,19 @@ For the living component inventory, future-sport UX parity requirements, remaini
 
 The flag football builder uses the shared controllers and UI described below. The framework-independent controllers contain no sport definitions, field dimensions, artwork, or document-version assumptions. A sport supplies adapters; the existing flag football UI and document format remain intact.
 
+## Saving, autosave, and local drafts
+
+`src/lib/play-builder-persistence-controller.ts` exports `createPersistenceController<Document, Result>`. Flag football already uses it; new sports should provide adapters rather than copy its former save/draft code.
+
+- `read`/`write` expose synchronous UI state. `key`/`savedKey` determine dirty state; `dirty` accepts explicit keys so reactive hosts can track them. Call `reconcileFeedback` when a previously Saved document becomes dirty. Feedback and restore flags remain bound to the host's existing UI.
+- Supply `snapshot` as serializable authoring data and `key` as a stable encoding. The controller clones the submitted document and records only that snapshot's key on success, preserving edits made during a request.
+- `persist` returns an opaque result; the shared `createBuilderDocumentService` now owns HTTP/update/copy/token/CSRF policy with an injected endpoint and token store. `onSaved` supplies navigation/messages; `onError` supplies the existing error presentation. `setSaving` maps the save lock to the host's action state. Explicit shared-link Duplicate remains a host action and must not be gated by dirty-state save rules.
+- Default policy: 3-second autosave idle debounce, 15-second interval between attempted writes, 500ms local-draft debounce, and at least one second displaying Saving on success or failure. An injected clock supports deterministic tests. Pending autosave rechecks the current key, ownership, interaction, tutorial, restore, and busy gates before writing; manual retries bypass the autosave interval.
+- Reactive hosts must trigger `scheduleAutoSave` and `scheduleDraft` when their existing keys/eligibility change; the controller does not subscribe to a framework store. Keep the existing visible interaction guards and preference behavior.
+- `storage` is accessed lazily and may fail. Draft JSON retains `{document, updatedAt}`; supply `normalize` to validate and normalize old documents before offering restoration. `draftAllowed` governs background writes; `draftRestoreAllowed` separately preserves ownership/account-specific restoration rules. Browser-local storage keys are supplied by each host; future sports should use their own namespace while retaining flag football’s existing keys.
+- `hydrateDraft` exposes a pending normalized draft and restoration flags. `restoreDraft` invokes `applyDraft` without marking the document saved; the adapter resets IDs/history and loads the selected play. `discardDraft`/`clearDraft` remove local data best-effort.
+- `cancelDraft`/`cancelAutoSave` suspend scheduled work during temporary tutorials and exports. `dispose` cancels timers and prevents late async results from touching a removed UI, including releasing a pending minimum-display wait. Each builder has its own controller instance.
+
 ## Clipboard and history
 
 `src/lib/play-builder-controller.ts` owns bounded Undo/Redo stacks and the internal element clipboard.
@@ -111,3 +124,36 @@ Keep new shared behavior in the controllers and new sport rules in adapters. Add
 
 - Placement protection includes all active text inputs, independent of animation mode. Hosts must commit/blur on outside dismissal, consume its pointer/click events, and hide placement artwork while editing. Enter ends text editing through the existing commit handlers and releases focus; textarea Enter retains normal multiline behavior.
 - While placement is suppressed for text editing, retain the field’s native crosshair; do not reuse the hidden cursor used alongside marker-placement artwork.
+
+## Neutral scene and animation engine (2026-11-08)
+
+- `play-builder-scene-model.ts` defines stable-ID marker/path/guide/stroke primitives and `BuilderScene`; kinds and colors are generic strings, with typed extra metadata. `play-builder-animation-model.ts` defines complete step poses, motions, clocks and drawing tracks. Football specializes these in `play-builder-scene.ts` and its compatibility animation facade, preserving the v7 wire format and v1–v6 loading.
+- `createSceneAnimationEngine(SceneAnimationAdapter)` owns capture, independent poses, deterministic evaluation, route geometry, OKLab colors, visibility/names, drawing tracks and validation. Adapters supply marker/color resolution, guide coordinates, capture/apply/compare metadata hooks, jump metadata, optional shadows and attachment/motion/pose validation. Callback reads must be pure. The evaluator never mutates authoring input.
+- Shared `play-builder-animation-operations.ts` owns step insertion/appending/rebuild, timing/retiming, default motions, geometry and easing. Clock evaluation lives in `play-builder-clock.ts`; sport automatic-stop rules stay in adapters.
+- `AnimationOverlay` takes `engine`, `surface`, color/dash resolution, `pathOptions`, `jumpOptions` and `marker`/`path` artwork slots. `AnimationPanel` receives `defaultNames`, `arrowRoute`, and `attachmentOffset`. `sports/flag-football/animation-presentation.ts` provides those existing defaults. No football artwork is imported by the shared animation UI.
+
+## Tools, commands and placement
+
+- `createToolController` consumes palette definitions and synchronous selection/preset state. Host callbacks preserve eligibility, editor commits, annotation cleanup and lesson completion. `activate` retains toggle-off/preset dismissal; `shortcut` ignores primary-modifier commands; held-key color chords retain tool-specific modifier requirements. `rapidClick` owns the rolling activation window used for rainbow laser.
+- `createBuilderCommandController` dispatches clipboard and history commands at the host’s established priority. Pass explicit eligibility and native text-selection state. Selected text copy must not prevent the browser’s native copy; text-input and tutorial/viewer gates remain host responsibilities.
+- `createPlacementController` supplies nearest-axis candidate selection and cancellable dwell/instant commit. Pass sport-generated candidates and an eligibility check that is rerun when the dwell expires. `clear` invalidates callbacks even if an old timer fires; dispose on unmount through the host’s existing placement cleanup.
+- `BuilderToolPalette` renders the established toolbar structure, tooltip/keycaps, focus selectors, selected/disabled states, pointer/keyboard activation and right/double-click editing. Its artwork slot and `layout` function come from the sport. Pass explicit reactive `labels`, `shortcuts`, and `disabledTools` values, not closures over mutable host state; changing player letters, platform modifiers or preview eligibility must immediately update the palette. Keep sport creation rules out of this component.
+
+## Play collections and document services
+
+- `createPlayCollectionController<P>` owns unique names, default numbering, append, rename, duplicate, delete and reorder. `read` must see writes synchronously. It checkpoints before mutation and flushes the active play before structural edits. `clone` deep-copies the sport payload; `create` supplies defaults. `append` accepts an alternate factory for Create Play from Step. `load` resets/applies sport playback/editor state; reorder retains the active stable ID without reloading a scene. Invalid orders and final-play deletion are rejected without a history entry.
+- `createEditTokenStore` takes lazy durable/session stores, a durable key and optional session prefix. Durable ownership is preferred; older session-only tokens migrate forward. Blocked/malformed storage fails closed.
+- `createBuilderDocumentService<Document>` receives fetch, endpoint, CSRF getter and token store. Creation records returned browser tokens; update includes the token only when required. A 403 update falls back to creating a copy, while other failures retain the server message. Ownership flags, account claiming, route loading and sport document validation remain at the existing application boundary. No new endpoint or persisted format was added.
+
+## Rendering and export orchestration
+
+- `BuilderFrameRenderer<Snapshot,Frame>` exposes `render(snapshot,time,signal)`. Supply immutable authored snapshots and authored time, independent of preview speed. `createQueuedFrameRenderer` serializes `apply`/capture but lets completed captures rasterize concurrently. `capture` must synchronously isolate its source before returning; football’s existing rasterizer clones SVG before its first await. `idle` settles captures before restoring the visible field; queue failure does not poison later requests.
+- `freezeBuilderSurface` overlays a noninteractive, ID-isolated copy while frames are captured. Always release it in `finally`, after restoring authoring state and a framework tick.
+- `createBuilderExportController` shares sequential image capture/PDF frame collection and bounded parallel video encoding. It aggregates progress, checks aborts and settles siblings before the adapter restores its editor. Adapters supply renderer, encode, eligibility, auth gates, settings, PDF output and UI lifecycle.
+- `selectExportIndexes` retains selected-play fallback to the first eligible animated play; `packageBuilderExports` returns a lone file or ordered ZIP with duplicate names safely suffixed. `exportFilename` preserves play-name and “Animation” conventions. Existing client encoders and final-frame holds are unchanged. The low-level SVG rasterizer still understands existing diagram DOM conventions; a new surface supplies appropriate SVG/options rather than copying the batch workflow.
+
+## Builder shell and tutorial sessions
+
+- `BuilderShell` owns the existing fieldset/section, save lock, mode classes, root focus target, responsive tool sizing, read-only/export/contrast and presentation behavior. Bind `element` for existing pointer/fullscreen/resize integration; supply label, modes and surface dimensions. Its slot retains the sport’s field/artwork/forms and the existing shared action bars/play tabs/dock. It adds no visual wrapper. `builder-shell.css` scopes shared rules beneath `[data-builder-shell]`.
+- `createBuilderTutorialController<Snapshot>` captures opaque authoring/history/view/URL state before suspension. `begin` refuses reentry; `finish` restores exactly once and always runs cleanup. Suspension failure also restores/cleans up. Football creates the same default “Tutorial” play and uses the established shared driver UI/lesson hooks; normal completion, End and failed initialization restore the same state and resume draft scheduling.
+- This is not permission to implement another sport. Follow the architecture inventory’s remaining codec/route/surface requirements when that work is authorized.
