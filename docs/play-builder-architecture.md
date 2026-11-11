@@ -1,6 +1,6 @@
 # Play-builder architecture and future-sport parity record
 
-Last updated: **2026-11-06**.
+Last updated: **2026-11-11**.
 
 This is the living handoff for the play-builder family. Read it before implementing basketball or changing shared builder behavior. It records what exists, what is reusable, what still needs adaptation, and the experience future sports must retain. Source code is authoritative; update this record alongside changes rather than allowing it to become an older design proposal.
 
@@ -27,6 +27,13 @@ Do not create basketball by copying `FlagFootballPlayBuilder.svelte`. Do not cre
 
 | Module | Responsibilities | Integration boundary |
 | --- | --- | --- |
+| `src/lib/play-builder-scene-model.ts`, `play-builder-animation-model.ts` | Generic scene primitives, typed sport metadata, complete poses, transitions and drawing tracks | Football specializes these types in its existing codec; no saved schema change. |
+| `src/lib/play-builder-animation-engine.ts`, `play-builder-animation-operations.ts`, `play-builder-clock.ts` | Pure capture/evaluation/validation, path sampling, step operations, retiming and clock integration | `sports/flag-football/animation-adapter.ts` supplies palettes, attachments, down metadata and ball shadows. `animation-rules.ts` supplies football snap/pass rules. |
+| `src/lib/play-builder-tool-controller.ts`, `play-builder-placement-controller.ts` | Tool/preset activation, tool and color shortcuts, native-copy-aware commands, rapid activation, nearest candidates and cancellable dwell snapping | Host supplies eligibility, candidates, geometry application, cleanup and palette metadata. Existing keyboard priority remains unchanged. |
+| `src/lib/play-builder-play-controller.ts`, `play-builder-document-service.ts` | Play naming/CRUD/reorder, active identity, save/update/copy fallback, CSRF and browser edit tokens | Host supplies cloning/default scenes, history/flush/load callbacks, endpoint and codec. Existing local/session keys remain intact. |
+| `src/lib/play-builder-renderer.ts`, `play-builder-export-controller.ts` | Frame renderer port, serialized capture/concurrent rasterization, frozen preview, image/video batches, progress/cancel, filenames and ZIP packaging | Football supplies evaluated SVG scenes, settings, surface paints and encoding options. Existing PDF and free client encoders are reused. |
+| `src/lib/play-builder-tutorial-controller.ts` | Temporary-session capture, suspension, exactly-once restoration and cleanup, including startup failure | Football supplies default Tutorial play, authored state/history/view backup and lesson demonstrations. |
+| `src/lib/play-builder-persistence-controller.ts` | Dirty-key comparison, save feedback/minimum display, autosave debounce/throttle, optional local draft write/normalize/restore/discard, timer and async teardown | Sport supplies serialized snapshots, stable keys, validation, storage access, eligibility, API writes, ownership/token handling, navigation, and draft application. Flag football uses it without changing endpoints or UI. |
 | `src/lib/play-builder-controller.ts` | Bounded Undo/Redo; immutable snapshots; clipboard copies; cut/paste history; repeated same-play paste offsets; relative placement across play surfaces; history suspension/restoration | Sport supplies authoring snapshots and opaque clipboard payloads. Adapter allocates IDs, remaps links, and handles object-specific uniqueness rules. |
 | `src/lib/play-builder-interaction-controller.ts` | Selection and ordering; group bounds; marquee sessions; deferred Shift-deselection; drag thresholds and lifecycle; pointer identity; angle constraints; modifier bypass; bounded translation | Sport supplies target keys, existence/bounds/hit tests, geometry payloads, movement application, and native pointer capture. `createMovementController` is also used for drawing movement. |
 | `src/lib/play-builder-animation-controller.ts` | Step/preview lifecycle; edit capture versus evaluated preview; open/close; commit/replace; step selection and seeking; elapsed-time playback; loop/restart/pause; temporary shuttling; frame cleanup | Sport supplies scene/animation types, clone/capture/evaluation functions, durations, step times, scene application, and editor/preview hooks. Clock injection supports deterministic tests. |
@@ -46,6 +53,7 @@ Paths in this table are relative to `src/lib/`.
 
 | Existing code | Reuse guidance |
 | --- | --- |
+| `components/play-builder/BuilderShell.svelte`, `builder-shell.css`, `BuilderToolPalette.svelte` | Shared root/save lock, viewer/presentation/export/contrast modes, responsive tool sizing and palette buttons. Surface dimensions, artwork, labels and actions are adapter inputs; no extra visual wrapper. |
 | `components/play-builder/BuilderActionButton.svelte` | Shared white square action button, label/icon, disabled/busy states, tooltip/keycaps. |
 | `components/PublicSiteFooter.svelte` | Shared site footer with the current application version from `package.json` immediately after Privacy Choices, linked to that release on `/changelog`; retain it for future sport pages. Commit versioning follows `docs/versioning.md`. |
 | `components/play-builder/BuilderActionBar.svelte`, `BuilderPlayTabs.svelte` | Shared corner bar layout/scaling and actual play-tab controls/overflow/reorder animation. Slot sport-specific actions and existing play options instead of rebuilding the shell. |
@@ -70,15 +78,15 @@ Reuse and adapt these centrally; do not copy them into basketball-specific alter
 
 | Existing code | What still needs attention |
 | --- | --- |
-| `components/play-builder/AnimationPanel.svelte`, `AnimationTiming.svelte`, `AnimationOverlay.svelte` | Established animation UI and route editing. They still use the current scene/animation model, target names, and some football-specific controls. Parameterize supported targets/options/render hooks where necessary. |
+| `components/play-builder/AnimationPanel.svelte`, `AnimationTiming.svelte`, `AnimationOverlay.svelte` | Established animation UI and route editing. They now use neutral models/operations. Inject the engine, surface geometry, path/effect capabilities, names, arrow-route sampling and marker/path artwork slots from the sport presentation adapter. |
 | `components/play-builder/DrawingAnimationPicker.svelte`, `DrawingStylePicker.svelte`, `ElementEditorModes.svelte` | Existing editor UX; some callback/data types still depend on the current model. Share the UI while adapting data contracts. |
 | `components/play-builder/ExportDropdown.svelte` | Shared export menu/progress/cancel UX; format lists and eligible-play counts come from the host. |
 | `play-builder-popover.ts` | Shared dragging and placement machinery. Current DOM conventions include arrow ink and cross-field-line anchors; adapt those conventions rather than duplicating placement code. |
-| `play-builder-animation.ts`, `play-builder-drawing-animation.ts` | Pure deterministic evaluation and authoring helpers, but the current poses/attachments/downs/scene types retain football assumptions. The generic animation controller injects these functions; it does not eliminate that model coupling. |
+| `play-builder-animation.ts`, `play-builder-drawing-animation.ts` | `play-builder-animation.ts` is the backwards-compatible football facade over the neutral engine. Drawing evaluation accepts an injected color resolver. New sports use the neutral engine directly; do not import the football facade. |
 | `play-builder-rendering.ts`, `components/play-builder/ArrowArtwork.svelte`, `DrawnArrow.svelte`, `MarkerArtwork.svelte` | Geometry and artwork building blocks; current arrow kinds, asset selection, ball artwork, and player representations are football-oriented. Supply renderer capabilities/assets instead of mapping basketball to football artwork. |
 | `play-builder-export.ts`, `play-builder-browser-video.ts` | Existing canvas/image/PDF/client-video machinery. Supply the sport surface and deterministic frame rendering; preserve current UI and free client-side processing. Some DOM selectors and surface treatment still assume the football diagram. |
-| `play-builder-animation-tutorial.ts` and tutorial integration in the football component | Reuse tutorial structure/visuals and temporary-play lifecycle; lesson content, targets, and demonstrations need sport-appropriate hooks. |
-| Football integration in `FlagFootballPlayBuilder.svelte` | Now consumes shared shell/presentation, annotation/drawing, and editor framework components. Sport-specific toolbar definitions, scene mutation, setup/settings forms, preferences persistence, editor contents and tutorial lessons still need formal sport adapters. Do not copy the remaining host into a new sport. |
+| `play-builder-animation-tutorial.ts` and tutorial integration in the football component | Temporary-play lifecycle is shared through `play-builder-tutorial-controller.ts`; the established driver UI and lessons remain shared, with sport demonstration hooks. |
+| Football integration in `FlagFootballPlayBuilder.svelte` | Consumes the shared shell, tool/placement/command controllers, play/document services, animation engine/UI, export pipeline, temporary tutorial lifecycle, annotations and editor framework. Its remaining scene markup, sport mutations, setup/settings forms and preference validation are football integration code; they are not a component to copy. Do not copy the remaining host into a new sport. |
 
 ## UX and behavior parity baseline
 
@@ -159,7 +167,7 @@ These items are **not completed** merely because the controllers exist:
 1. Introduce a formal sport adapter for surface rendering, available elements, inspector capabilities, settings, setups, and export artwork. Current generic metadata is smaller than this contract.
 2. Reuse the extracted shell/presentation/laser/spotlight/play-management/editor units. Formalize remaining toolbar definitions, settings/preferences persistence and sport editor contents through adapters. Retain the existing component appearance; the generic shell is not yet a complete sport-registration API.
 3. Make persistence explicitly sport-aware. Current `play-builder-scene.ts` version 7 and validation still describe football scenes. Preserve legacy static v1-v6 and existing animated v7 documents; do not reinterpret them as another sport or silently change their format.
-4. Adapt the pure evaluator/scene model and animation components where they assume football kinds, guides, downs, or ball artwork. Keep reusable timing/path behavior in shared code.
+4. Use the neutral scene/animation model and engine implemented on 2026-11-08. Supply the new sport’s metadata/validation hooks and artwork slots; keep its rules out of the shared engine.
 5. Route the correct surface/renderer through browser rendering, shared links, account/library thumbnails, social images, and every export path. Existing save endpoints should be reused where appropriate rather than copied per sport.
 6. Only after these contracts work for flag football, implement explicitly authorized basketball rules, court choices, tools, assets, setups, and lessons. Obtain sport/ruleset decisions when needed; no basketball implementation has been authorized by this documentation task.
 
@@ -358,3 +366,35 @@ The established builder already included the animation doc, motion/drawing/arrow
 ### v1.5.0 finalized — 2026-11-06
 
 - Finalized clock hover/focus controls, matching visible square sizes, action tooltips, and protected text-edit dismissal with a visible crosshair. Chrome verified hover reachability, both clock dismissal paths, static text editing, Enter, and crosshair visibility; prior Svelte/TypeScript checks passed.
+
+- Help icon polish: replaced its nearly zero-length dot stroke with an explicit filled SVG circle, preserving the existing icon size and button layout. Verified the SVG markup and clean diff.
+
+
+### 2026-11-08 — Shared persistence controller
+
+- Added framework- and sport-neutral `play-builder-persistence-controller.ts`, with injected state, serialization/normalization, storage, clock, and persistence callbacks. Flag football delegates its existing save, autosave, dirty detection, draft hydration/restore/discard, and export/tutorial/unmount timer cancellation to this controller.
+- Retained football ownership/edit-token/CSRF handling, POST/PUT and forbidden-update copy fallback, saved-link navigation, local storage keys/draft format, preference gates, restore modal, feedback labels/messages, and the existing 3s debounce / 15s throttle / 500ms draft / 1s Saving timings. Read-only copy remains its existing explicit host action.
+- Serialized snapshots are cloned for in-flight save isolation. Successful save records the submitted key, not later edits; failed saves retain dirty state. Draft validation is supplied by the sport adapter, restoration stays unsaved, and tutorial/export work cannot leak into draft writes.
+- No new sport implementation or UI markup changes were introduced by the extraction. The prior pending Help icon dot fix remains in the working tree.
+- Browser parity checks exposed two existing cleanup/compatibility issues: deferred text-blur state updates avoid Svelte's unsafe-mutation error during tutorial DOM teardown, and tutorial exit clears transient clock/text dismissal flags. The visually unchanged play-clock input now uses transparent text instead of zero opacity so WebKit accepts clicks.
+- Verification: 94 unit tests passed, with one optional FFmpeg test skipped; eight Chrome scenarios passed (autosave success/failure timing, anonymous animation save/reload/shared copy, forbidden-update copy fallback, animated draft restore, discard, malformed/disabled drafts, tutorial restoration/isolation). Five WebKit scenarios passed (draft scenarios, autosave success, text editing/crosshair/placement protection). Svelte/TypeScript passed with zero errors and warnings; no database schema, endpoint, storage format, or saved-document version changes.
+
+### 2026-11-08 — Five shared layers extracted in order
+
+1. Extracted neutral scene/animation types, geometry/step operations, deterministic capture/evaluation/validation and clock integration. Football now runs through its animation adapter; its compatibility facade preserves existing imports and version-7 documents. Moved football names, route sampling, attachment rules, down metadata, ball shadows and pass/snap helpers into `sports/flag-football/` adapters.
+2. Extracted the actual tool-palette shell, tool/preset/color-chord policy, native-copy-aware clipboard/history commands, rapid-click activation and cancellable placement dwell. Football keeps candidate generation, rule gates and object creation; toolbar artwork and event priority are preserved.
+3. Extracted play collection naming/CRUD/reorder/active identity and document transport/edit-token services. New play, Create Play from Step, Duplicate, Delete and reorder use the shared collection controller. Save/update and shared-link Duplicate use the shared document service with the same endpoints, token namespaces and forbidden-update copy fallback.
+4. Added the shared frame-renderer contract and queued live-SVG renderer, frozen preview, image/video batch controller, progress/cancellation, eligible-index selection, filenames, duplicate-name ZIP packaging and downloads. Football supplies scene application and surface rendering; existing free client encoders, final-frame holds and PDF pages remain unchanged.
+5. Extracted `BuilderShell` and its responsive/viewer/presentation styles without adding a visual DOM wrapper. Extracted temporary tutorial-session backup/suspension/restoration with idempotent finish and initialization-failure cleanup. Football supplies lesson demonstrations and restores its exact authoring state/history/view.
+
+No additional sport, database migration, paid export backend, version bump, commit or push was introduced. Remaining football surface markup, setups/settings/editor fields and route/server codec registration still need sport adapters when another sport is explicitly authorized. These extractions are shared building blocks, not a completed automatic sport generator.
+
+- Parity verification for these five layers: 103 unit tests passed; the optional server-FFmpeg integration test remains skipped. Svelte/TypeScript reports zero errors and warnings. All 101 existing Chrome scenarios passed across the full run and isolated reruns; the full run exhausted the unchanged 20-create server quota, so save-seeded cases were rerun on fresh local servers. Eight WebKit scenarios passed, including animated tutorial restoration, ownership/draft fallback, snapping, route recovery and protected text editing.
+- Broader checks caught and fixed palette reactivity across the new component boundary: custom player-letter labels, modifier keycaps and preview-disabled tools now use explicit reactive props. Updated two stale browser expectations to the already-established OKLab/fabric-tint behavior and to compare export cancellation against the current duration/clock pose. Reviewed captured static and fullscreen screenshots and captured editor/motion and laser/spotlight references; retained the existing layout.
+
+- Final reactive-palette regression passed in Chrome, Edge and WebKit (102 distinct Chrome scenarios verified in total; nine WebKit scenarios). Firefox could not launch: Playwright reported `spawn UNKNOWN` before loading the application. Production SSR/client compilation succeeded; final local Vercel adapter packaging failed with Windows `EPERM` creating dependency symlinks, both sandboxed and on an outside-sandbox retry. These environment limitations remain unverified; do not describe the full production package or Firefox run as passed. No production config was changed to bypass them.
+
+### 2026-11-11 — Shared runtime and editor release batches
+
+- Finalized the neutral scene/animation engine, football adapters, persistence, play/document, tool/placement, renderer/export and tutorial controllers as v1.6.1. The football editor shell, reactive palette and injected animation UI integration are finalized as v1.6.2. Affected paths are listed in the inventory and controller contracts above; existing saved football formats remain supported.
+- Release checks: 141 unit tests passed, one optional integration test skipped. All 10 focused Chrome checks passed for persistence restoration/discard, ownership/copy fallback, reactive palette, animation colors, browser export formats, cancellation and editor restoration. Svelte reported zero errors and warnings. Temporary screenshots, logs and disposable databases remain local under ignored `tmp/`.

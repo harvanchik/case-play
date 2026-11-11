@@ -7,7 +7,8 @@
 	import AnimationTiming from './AnimationTiming.svelte';
  import TransitionDuration from './TransitionDuration.svelte';
 	import HoverTooltip from '../HoverTooltip.svelte';
-	import { defaultMotion, type Motion } from '$lib/play-builder-animation';
+	import { defaultMotion } from '$lib/play-builder-animation-operations';
+ import type {Motion} from '$lib/play-builder-animation-model';
 	import type { DrawingAnimation } from '$lib/play-builder-drawing-animation';
 	export let value: DrawingAnimation;
 	export let duration: number;

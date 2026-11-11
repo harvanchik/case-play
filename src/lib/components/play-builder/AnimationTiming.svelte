@@ -1,6 +1,6 @@
 <script lang="ts">
 	import HoverTooltip from '../HoverTooltip.svelte';
-	import type { Motion } from '$lib/play-builder-animation';
+	import type {Motion} from '$lib/play-builder-animation-model';
 	export let motion: Motion;
 	export let duration: number;
 	export let label: string;

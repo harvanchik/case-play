@@ -1,0 +1,138 @@
+[data-builder-shell].presentation-mode {
+	width: 100vw;
+	height: 100dvh;
+	border: 0;
+	box-shadow: none;
+	outline: none;
+	--builder-action-scale: 1;
+}
+[data-builder-shell].presentation-mode [data-tutorial='draw-workspace'] {
+	height: 100%;
+	width: 100%;
+	padding: 8px;
+	gap: 0;
+}
+[data-builder-shell].presentation-mode .tool-column,
+[data-builder-shell].presentation-mode .top-action-toolbar {
+	display: none !important;
+}
+[data-builder-shell].presentation-mode .play-builder-interaction {
+	width: 100%;
+	height: 100%;
+	justify-content: center;
+}
+[data-builder-shell].presentation-mode .field-canvas {
+	width: min(100%, calc((100dvh - 96px) * var(--builder-surface-ratio)));
+	flex-shrink: 1;
+}
+[data-builder-shell].presentation-mode .bottom-action-toolbar,
+[data-builder-shell].presentation-mode .play-management-toolbar {
+	bottom: 8px !important;
+}
+[data-builder-shell].presentation-mode .play-management-toolbar {
+	right: 60% !important;
+}
+[data-builder-shell].presentation-mode.view-only .field-canvas,
+[data-builder-shell].presentation-mode.view-only .field-canvas * {
+	pointer-events: auto !important;
+	cursor: default !important;
+}
+[data-builder-shell].presentation-mode.laser-active .field-canvas,
+[data-builder-shell].presentation-mode.laser-active .field-canvas * {
+	cursor: none !important;
+}
+
+[data-builder-shell].video-exporting {
+	pointer-events: none;
+}
+[data-builder-shell].video-exporting [aria-label='Cancel export'] {
+	pointer-events: auto;
+}
+
+[data-builder-shell].animation-preview:not(.view-only):not(.laser-active) .field-canvas svg,
+[data-builder-shell].animation-preview:not(.view-only):not(.laser-active) .field-canvas svg * {
+	cursor: not-allowed !important;
+}
+
+[data-builder-shell] {
+	--builder-action-scale: clamp(1, calc(100dvh / 1000px), 4);
+	--builder-tool-scale: clamp(1, calc(100dvh / 1600px), 2.5);
+}
+[data-builder-shell] [data-tutorial='draw-workspace'] {
+	gap: calc(0.5rem * var(--builder-action-scale));
+	padding: calc(0.5rem * var(--builder-action-scale));
+}
+
+[data-builder-shell].view-only .tool-column {
+	visibility: hidden;
+	pointer-events: none;
+}
+[data-builder-shell].view-only [data-tutorial='history-actions'] {
+	display: none;
+}
+[data-builder-shell].view-only [data-tutorial='file-actions'] {
+	margin-left: 0;
+}
+[data-builder-shell].view-only .field-canvas,
+[data-builder-shell].view-only .field-canvas * {
+	pointer-events: none !important;
+	cursor: default !important;
+}
+[data-builder-shell].high-contrast-mode {
+	border-color: #000;
+	filter: contrast(1.35) saturate(1.1);
+	box-shadow:
+		0 0 0 2px #fff,
+		0 0 0 4px #000;
+}
+
+[data-builder-shell].high-contrast-mode button:focus-visible,
+[data-builder-shell].high-contrast-mode [tabindex]:focus-visible {
+	outline: 4px solid #facc15;
+	outline-offset: 2px;
+}
+
+[data-builder-shell] .tool-column {
+	--builder-tool-column-width: clamp(1.5rem, min(4.8cqw, calc((100dvh - 14rem) / 13)), 6rem);
+	container-type: inline-size;
+	width: var(--builder-tool-column-width);
+	margin-right: calc(var(--builder-tool-column-width) * (var(--builder-tool-scale) - 1));
+	transform: scale(var(--builder-tool-scale));
+	transform-origin: center left;
+}
+@container (max-width: 32px) {
+	[data-builder-shell] .tool-column [data-builder-tool] svg,
+	[data-builder-shell] .tool-column [data-builder-tool] img {
+		width: 1rem;
+		height: 1rem;
+	}
+	[data-builder-shell] .tool-column [data-builder-tool] span {
+		font-size: 5px;
+	}
+}
+@container (max-width: 42px) {
+	[data-builder-shell] .tool-column [data-builder-tool] {
+		gap: 0;
+	}
+	[data-builder-shell] .tool-column [data-builder-tool] svg,
+	[data-builder-shell] .tool-column [data-builder-tool] img {
+		width: 1.5rem;
+		height: 1.5rem;
+	}
+	[data-builder-shell] .tool-column [data-builder-tool] span {
+		font-size: 7px;
+	}
+}
+@container (min-width: 56px) {
+	[data-builder-shell] .tool-column [data-builder-tool] svg,
+	[data-builder-shell] .tool-column [data-builder-tool]:not([data-tutorial-tool='laser']) img {
+		width: min(66.667cqw, 4rem) !important;
+		height: min(66.667cqw, 4rem) !important;
+	}
+	[data-builder-shell] .tool-column [data-builder-tool] > span[aria-hidden='true'] {
+		font-size: min(38cqw, 2rem);
+	}
+	[data-builder-shell] .tool-column [data-builder-tool] > span:not([aria-hidden='true']) {
+		font-size: min(18cqw, 0.9rem);
+	}
+}

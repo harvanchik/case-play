@@ -63,6 +63,7 @@ test('signed-in builder downloads its active animation and restores the editing 
 		expect(jobs).toBe(0);
 		await seconds.fill('5');
 		await seconds.press('Enter');
+		const beforeCancellation = await page.locator('.field-canvas').innerHTML();
 		const canceled = page.waitForEvent('download', { timeout: 1000 }).then(
 			() => true,
 			() => false
@@ -71,7 +72,7 @@ test('signed-in builder downloads its active animation and restores the editing 
 		await page.getByRole('button', { name: 'Cancel export' }).click();
 		await expect(page.getByRole('button', { name: 'Cancel export' })).toHaveCount(0);
 		expect(await canceled).toBe(false);
-		expect(await page.locator('.field-canvas').innerHTML()).toBe(before);
+		expect(await page.locator('.field-canvas').innerHTML()).toBe(beforeCancellation);
 	} finally {
 		await database.execute({ sql: 'DELETE FROM caseplay_account_sessions WHERE account_id=?', args: [id] });
 		await database.execute({ sql: 'DELETE FROM caseplay_accounts WHERE id=?', args: [id] });

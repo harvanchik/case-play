@@ -11,12 +11,9 @@
 		relativePoint,
 		sameTarget,
 		stepTime,
-		type AnimationTarget,
-		type Motion,
-		type PlayAnimation
-	} from '$lib/play-builder-animation';
-	import { playBuilderAirbornePoint } from '$lib/play-builder-rendering';
-	import type { PlayBuilderScene } from '$lib/play-builder-scene';
+	} from '$lib/play-builder-animation-operations';
+ import type {AnimationTarget,Motion,PlayAnimation} from '$lib/play-builder-animation-model';
+	import type {BuilderScene as PlayBuilderScene,ScenePath,Point} from '$lib/play-builder-scene-model';
 	import { flip } from 'svelte/animate';
 	import { onMount, tick } from 'svelte';
  import { createKeyboardScrubber } from '$lib/play-builder-keyboard-scrub';
@@ -429,24 +426,9 @@
 				})
 			: [];
 
-	const defaultNames: Record<string, string> = {
-		'official-r': 'Referee',
-		'official-l': 'Line Judge',
-		'official-f': 'Field Judge',
-		'official-b': 'Back Judge',
-		ball: 'Football',
-		flag: 'Penalty Flag',
-		'bean-bag': 'Bean Bag',
-		deflag: 'Flag Belt',
-		event: 'Event Marker',
-		'team-a': 'Team A Player',
-		'team-b': 'Team B Player',
-		'team-k': 'Team K Player',
-		'team-r': 'Team R Player',
-		'line-of-scrimmage': 'Line of Scrimmage',
-		'line-to-gain': 'Line to Gain',
-		custom: 'Guide Line'
-	};
+ export let defaultNames:Record<string,string>={};
+ export let arrowRoute:(arrow:ScenePath)=>Point[]=arrow=>arrow.points??[arrow.start,arrow.end];
+ export let attachmentOffset:Point;
 	const label = (target: AnimationTarget, objects = scene) => {
 		const object =
 			target.type === 'guide' ? objects.guides.find((item) => item.id === target.id) : objects.markers.find((item) => item.id === target.id);
@@ -586,7 +568,7 @@
 		const next = cloneAnimation(animation),
 			pose = next.steps[stepIndex].poses.find((item) => sameTarget(item, selected));
 		if (pose?.carrierId !== undefined) {
-			pose.offset = { x: pose.offset?.x ?? 12, y: pose.offset?.y ?? 8, [axis]: value };
+			pose.offset = { x: pose.offset?.x ?? attachmentOffset.x, y: pose.offset?.y ?? attachmentOffset.y, [axis]: value };
 			onchange(next);
 		}
 	}
@@ -594,11 +576,7 @@
 		if (!selected || !motion) return;
 		const arrow = scene.paths.find((item) => item.id === id);
 		if (!arrow) return;
-		const points =
-			arrow.points ??
-			(arrow.kind === 'pass' || arrow.kind === 'kick'
-				? Array.from({ length: 33 }, (_, i) => playBuilderAirbornePoint(arrow.kind as 'pass' | 'kick', arrow.start, arrow.end, i / 32, 50))
-				: [arrow.start, arrow.end]);
+		const points=arrowRoute(arrow);
 		updateMotion({
 			...motion,
 			path: 'custom',

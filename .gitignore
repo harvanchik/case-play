@@ -16,3 +16,6 @@ vite.config.ts.timestamp-*
 /test-results*/
 /playwright-report/
 /caseplay-animation-test.db*
+
+# Local verification screenshots, logs, extracted manuals, and disposable databases
+/tmp/

@@ -1,3 +1,4 @@
+import {perceptualColorTransition} from '../../src/lib/play-builder-color';
 import { test, expect } from '@playwright/test';
 import { createAnimation, appendAnimationStep } from '../../src/lib/play-builder-animation';
 import { encodePlayBuilderDocument, defaultPlayBuilderFieldSettings, type PlayBuilderScene } from '../../src/lib/play-builder-scene';
@@ -67,8 +68,8 @@ test('arrows expose motion controls and saved per-step colors blend while scrubb
 		(node as HTMLInputElement).value = '.5';
 		node.dispatchEvent(new Event('input', { bubbles: true }));
 	});
-	await expect(page.locator('#animation-marker-art-1 circle')).toHaveAttribute('fill', 'rgb(157, 145, 98)');
-	for (const id of [2, 3]) await expect(page.locator(`#animation-marker-art-${id} image`)).toHaveCount(2);
+	await expect(page.locator('#animation-marker-art-1 circle')).toHaveAttribute('fill', perceptualColorTransition('#ef4444','#4ade80',.5));
+	for (const id of [2, 3]) {await expect(page.locator(`#animation-marker-art-${id} image`)).toHaveCount(1);await expect(page.locator(`#animation-marker-art-${id} feColorMatrix`)).toHaveCount(1);}
 	await slider.evaluate((node) => {
 		(node as HTMLInputElement).value = '0';
 		node.dispatchEvent(new Event('input', { bubbles: true }));
@@ -100,6 +101,6 @@ test('arrows expose motion controls and saved per-step colors blend while scrubb
 		(node as HTMLInputElement).value = '.5';
 		node.dispatchEvent(new Event('input', { bubbles: true }));
 	});
-	await expect(page.locator('#animation-marker-art-1 circle')).toHaveAttribute('fill', 'rgb(157, 145, 98)');
+	await expect(page.locator('#animation-marker-art-1 circle')).toHaveAttribute('fill', perceptualColorTransition('#ef4444','#4ade80',.5));
 	expect(errors).toEqual([]);
 });

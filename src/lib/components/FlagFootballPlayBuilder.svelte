@@ -1,4 +1,16 @@
 <script lang="ts">
+ import {createPlacementController} from "$lib/play-builder-placement-controller";
+ import BuilderShell from "$lib/components/play-builder/BuilderShell.svelte";
+ import {createBuilderTutorialController} from "$lib/play-builder-tutorial-controller";
+ import {createBuilderExportController,selectExportIndexes,exportFilename,packageBuilderExports,downloadBuilderFile} from "$lib/play-builder-export-controller";
+ import {createQueuedFrameRenderer,freezeBuilderSurface} from "$lib/play-builder-renderer";
+ import {createPlayCollectionController,type BuilderPlay} from "$lib/play-builder-play-controller";
+ import {createEditTokenStore,createBuilderDocumentService} from "$lib/play-builder-document-service";
+ import {createToolController,createBuilderCommandController} from '$lib/play-builder-tool-controller';
+ import BuilderToolPalette from './play-builder/BuilderToolPalette.svelte';
+ import {flagFootballToolLayout} from '$lib/sports/flag-football/tool-adapter';
+ import {flagFootballAnimationPresentation} from '$lib/sports/flag-football/animation-presentation';
+ import {createPersistenceController,type BuilderDraft} from '$lib/play-builder-persistence-controller';
  import {clockEditorRegion,dismissClockEditors} from '$lib/play-builder-clock-editor';
  import ClockRunButton from './play-builder/ClockRunButton.svelte';
  import {firstBallMovementTime,evaluateAnimationClockControl} from '$lib/play-builder-animation';
@@ -109,6 +121,7 @@
 	import AnimationPanel from './play-builder/AnimationPanel.svelte';
 	import DrawnArrow from './play-builder/DrawnArrow.svelte';
 	import MarkerArtwork from './play-builder/MarkerArtwork.svelte';
+ import ArrowArtwork from './play-builder/ArrowArtwork.svelte';
 	import { draggablePopover, rememberPopoverAnchor } from '$lib/play-builder-popover';
 	import AnimationOverlay from './play-builder/AnimationOverlay.svelte';
  import DrawingStylePicker from './play-builder/DrawingStylePicker.svelte';
@@ -184,7 +197,7 @@
 	type ToolbarPresetTool = PlayerKind | 'deflag' | 'bean-bag' | 'laser' | ArrowKind | 'line-of-scrimmage' | 'line-to-gain';
 	type FieldSide = 'a' | 'b';
 	type ExportBackground = 'transparent' | 'grass' | 'color';
-	type StoredDraft = { document: SerializedPlayBuilderDocument; updatedAt: number };
+	type StoredDraft = BuilderDraft<SerializedPlayBuilderDocument>;
 	const exportBackgroundOptions: { id: ExportBackground; label: string; description: string }[] = [
 		{ id: 'transparent', label: 'Transparent', description: 'Field is surrounded by a transparent background.' },
 		{ id: 'grass', label: 'Grassy', description: 'Field is surrounded by darker striped grass.' },
@@ -292,7 +305,7 @@
 					{ name: 'Play 1', scene: blankScene(), settings: defaultPlayBuilderFieldSettings(), animation: undefined as PlayAnimation | undefined }
 				]
 			};
-	type PlayEntry = { id: number; name: string; scene: Scene; settings: PlayBuilderFieldSettings; animation?: PlayAnimation };
+	type PlayEntry = BuilderPlay<Scene,PlayBuilderFieldSettings,PlayAnimation>;
 	type BuilderState = {
 		plays: PlayEntry[];
 		activePlayId: number;
@@ -426,8 +439,6 @@
 	let snappingEnabled = true;
 	let highContrastEnabled = false;
 	let showYardLineCursorEnabled = false;
-	let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
-	let lastSaveAttemptAt = 0;
 	let exportSettingsTop = 8;
 	let exportSettingsRight = 8;
 	let showNewPrompt = false;
@@ -490,7 +501,7 @@
   if(activeSpotlightStroke)activeSpotlightStroke={...activeSpotlightStroke,radius:spotlightRadius};
  };
 	let rainbowLaserEnabled = false;
-	let laserToolbarClickTimes: number[] = [];
+
 	let suppressLaserPresetOpenUntil = 0;
 	let toolbarEditorTool: ToolbarPresetTool | null = null;
 	let toolbarEditorTop = 0;
@@ -574,18 +585,17 @@
 	let hoveringElement = false;
 	let placementSnapX: number | null = null;
  let placementIgnoreSnap=false;
-	let placementSnapTimer: ReturnType<typeof setTimeout> | null = null;
+
 	let lastPlacementHoverPoint: Point | null = null;
 	let suppressNextClick = false;
 	let primaryModifierKey = 'Ctrl';
 	let alternateModifierKey = 'Alt';
 	const displayedToolShortcutKeys = (item: ToolOption) =>
-		item.shortcutKeys.map((key) => (key === 'Alt' ? alternateModifierKey : key === 'Ctrl' ? primaryModifierKey : key));
+		toolController.displayKeys(item.shortcutKeys,primaryModifierKey,alternateModifierKey);
 	let currentSceneKey = JSON.stringify(encodePlayBuilderDocument(loadedDocument));
 	let savedSceneKey = currentSceneKey;
 	let hasUnsavedChanges = false;
 	let draftHydrated = false;
-	let draftSaveTimer: ReturnType<typeof setTimeout> | null = null;
 	let pendingDraft: StoredDraft | null = null;
 	let showDraftRestore = false;
 	type TutorialAction =
@@ -690,7 +700,7 @@
  let focusedTextInput:HTMLElement|null=null;
  const textInput=(target:EventTarget|null):HTMLElement|null=>target instanceof HTMLElement&&(target instanceof HTMLTextAreaElement||target.isContentEditable||target instanceof HTMLInputElement&&['text','number','search','tel','url','email','password'].includes(target.type))?target:null;
  const handleTextFocus=(event:FocusEvent)=>{focusedTextInput=textInput(event.target);};
- const handleTextBlur=(event:FocusEvent)=>{focusedTextInput=textInput(event.relatedTarget);};
+ const handleTextBlur=(_event:FocusEvent)=>{queueMicrotask(()=>{focusedTextInput=textInput(document.activeElement);});};
  $: placementEditing=clockControlVisible||focusedTextInput!==null||editingMarkerId!==null||editingGuideId!==null||editingPathId!==null||editingTeamBoxY!==null||editingScoreboard!==null||editingDownGuideId!==null||editingPlayId!==null;
  $: clockControlVisible=gameClockControlVisible||playClockControlVisible;
  const toggleClockRunning=(kind:'game'|'play')=>{
@@ -722,10 +732,8 @@
 			}))
 		})
 	);
-	$: hasUnsavedChanges = currentSceneKey !== savedSceneKey;
-	$: if (saveFeedbackState === 'saved' && hasUnsavedChanges) {
-		saveFeedbackState = 'idle';
-	}
+	$: hasUnsavedChanges = persistenceController.dirty(currentSceneKey,savedSceneKey);
+	$: if (saveFeedbackState === 'saved' && hasUnsavedChanges) persistenceController.reconcileFeedback();
 	$: autoSaveInteractionActive = Boolean(
 		drawing ||
 		dragTarget ||
@@ -1569,7 +1577,7 @@
   scroll:x=>{const rail=playStripElement;if(!rail)return;const bounds=rail.getBoundingClientRect();if(x<bounds.left+20)rail.scrollLeft-=12;if(x>bounds.right-20)rail.scrollLeft+=12;},
   hit:x=>{const hit=[...playStripElement.querySelectorAll<HTMLElement>('[data-play-id]')].find(button=>{const r=button.getBoundingClientRect();return x>=r.left&&x<=r.right;});return hit?Number(hit.dataset.playId):undefined;},
   suppressClick:()=>{suppressPlayClick=true;setTimeout(()=>suppressPlayClick=false,0);},
-  commit:order=>{saveHistory();const activeId=playEntries[activePlayIndex].id;storeActivePlayState();playEntries=order.map(id=>playEntries.find(play=>play.id===id)!);activePlayIndex=playEntries.findIndex(play=>play.id===activeId);syncActivePlayUrl();}
+  commit:order=>{if(playCollection.reorder(order))syncActivePlayUrl();}
  });
  const beginPlayDrag=playReorderController.begin;
  const movePlayDrag=playReorderController.move;
@@ -1583,51 +1591,22 @@
 		storeActivePlayState();
 		loadPlayAtIndex(nextIndex);
 	};
-	const uniquePlayName = (base: string) => {
-		const existing = new Set(playEntries.map((play) => play.name.toLowerCase()));
-		if (!existing.has(base.toLowerCase())) return base.slice(0, PLAY_BUILDER_PLAY_NAME_MAX_LENGTH);
-		for (let suffix = 2; suffix < 100; suffix += 1) {
-			const suffixText = ` ${suffix}`;
-			const candidate = `${base.slice(0, PLAY_BUILDER_PLAY_NAME_MAX_LENGTH - suffixText.length)}${suffixText}`;
-			if (!existing.has(candidate.toLowerCase())) return candidate;
-		}
-		return `Play ${nextPlayNumber}`;
-	};
-	const nextDefaultPlayNumber = () =>
-		Math.max(
-			0,
-			...playEntries.map((play) => {
-				const match = /^Play (\d+)$/.exec(play.name);
-				return match ? Number(match[1]) : 0;
-			})
-		) + 1;
-	const addPlay = () => {
-		if (dismissEditorForAction() || suppressNextClick || playEntries.length >= PLAY_BUILDER_MAX_PLAYS) return;
-		saveHistory();
-		storeActivePlayState();
-		const playNumber = nextDefaultPlayNumber();
-		nextPlayNumber = playNumber + 1;
-		const play: PlayEntry = {
-			id: nextPlayEntryId++,
-			name: uniquePlayName(`Play ${playNumber}`),
-			scene: blankScene(),
-			settings: { ...fieldSettings, playerLetters: defaultPlayerLetters }
-		};
-		playEntries = [...playEntries, play];
-		loadPlayAtIndex(playEntries.length - 1);
-	};
+ const playCollection=createPlayCollectionController<PlayEntry>({
+  read:()=>({plays:playEntries,activeIndex:activePlayIndex}),
+  write:(plays,index)=>{playEntries=plays;activePlayIndex=index;},checkpoint:saveHistory,flush:storeActivePlayState,load:loadPlayAtIndex,
+  allocateId:()=>nextPlayEntryId++,clone:play=>({...play,scene:cloneScene(play.scene),animation:play.animation?cloneAnimation(play.animation):undefined,settings:{...play.settings}}),
+  create:(id,name)=>{nextPlayNumber=playCollection.nextNumber()+1;return {id,name,scene:blankScene(),settings:{...fieldSettings,playerLetters:defaultPlayerLetters}};},
+  maxPlays:PLAY_BUILDER_MAX_PLAYS,maxNameLength:PLAY_BUILDER_PLAY_NAME_MAX_LENGTH,fallbackName:()=>`Play ${nextPlayNumber}`
+ });
+ const nextDefaultPlayNumber=playCollection.nextNumber;
+ const addPlay=()=>{if(dismissEditorForAction()||suppressNextClick)return;playCollection.append();};
  const createPlayFromStep = (index: number) => {
   if (viewOnly || !animation?.steps[index] || playEntries.length >= PLAY_BUILDER_MAX_PLAYS) return;
   commitAnimation();
   const source = currentAnimationContent();
   const step = source.animation!.steps[index];
   const scene = cloneScene(applyAnimationStep(source.scene, step));
-  saveHistory();
-  storeActivePlayState();
-  const playNumber = nextDefaultPlayNumber();
-  nextPlayNumber = playNumber + 1;
-  playEntries = [...playEntries, { id: nextPlayEntryId++, name: uniquePlayName(`Play ${playNumber}`), scene, settings: { ...fieldSettings } }];
-  loadPlayAtIndex(playEntries.length - 1);
+  playCollection.append((id,name)=>{nextPlayNumber=playCollection.nextNumber()+1;return {id,name,scene,settings:{...fieldSettings}};});
  };
 	const openPlayMenu = async (event: MouseEvent, playId: number) => {
 		event.preventDefault();
@@ -1651,46 +1630,12 @@
 	const renamePlay = (closeMenu = true) => {
 		const playId = editingPlayId;
 		if (playId === null) return null;
-		const renamedValue = playNameValue.trim().slice(0, PLAY_BUILDER_PLAY_NAME_MAX_LENGTH);
-		const existingPlay = playEntries.find((play) => play.id === playId);
-		if (existingPlay && renamedValue && existingPlay.name !== renamedValue) {
-			saveHistory();
-			playEntries = playEntries.map((play) => (play.id === playId ? { ...play, name: renamedValue } : play));
-		}
+		playCollection.rename(playId,playNameValue);
 		if (closeMenu) editingPlayId = null;
 		return playId;
 	};
-	const duplicatePlay = () => {
-		const sourcePlayId = renamePlay(false);
-		if (sourcePlayId === null || playEntries.length >= PLAY_BUILDER_MAX_PLAYS) return;
-		saveHistory();
-		storeActivePlayState();
-		const sourceIndex = playEntries.findIndex((play) => play.id === sourcePlayId);
-		const source = playEntries[sourceIndex];
-		if (!source) return;
-		const duplicate: PlayEntry = {
-			id: nextPlayEntryId++,
-			name: uniquePlayName(`${source.name} Copy`),
-			scene: cloneScene(source.scene),
-			animation: source.animation ? cloneAnimation(source.animation) : undefined,
-			settings: { ...source.settings }
-		};
-		playEntries = [...playEntries.slice(0, sourceIndex + 1), duplicate, ...playEntries.slice(sourceIndex + 1)];
-		editingPlayId = null;
-		loadPlayAtIndex(sourceIndex + 1);
-	};
-	const deletePlay = () => {
-		if (editingPlayId === null || playEntries.length <= 1) return;
-		saveHistory();
-		storeActivePlayState();
-		const deleteIndex = playEntries.findIndex((play) => play.id === editingPlayId);
-		if (deleteIndex < 0) return;
-		const previousActiveId = playEntries[activePlayIndex]?.id;
-		playEntries = playEntries.filter((play) => play.id !== editingPlayId);
-		editingPlayId = null;
-		const retainedActiveIndex = playEntries.findIndex((play) => play.id === previousActiveId);
-		loadPlayAtIndex(retainedActiveIndex >= 0 ? retainedActiveIndex : Math.min(deleteIndex, playEntries.length - 1));
-	};
+ const duplicatePlay=()=>{const id=renamePlay(false);if(id===null)return;if(playCollection.duplicate(id))editingPlayId=null;};
+ const deletePlay=()=>{if(editingPlayId===null)return;if(playCollection.remove(editingPlayId))editingPlayId=null;};
 	const undo = () => builderController.undo();
 	const redo = () => builderController.redo();
 	const clear = () => {
@@ -1742,35 +1687,9 @@
 			}))
 		});
 	const localDraftKey = () => `${draftStoragePrefix}${savedPlayId ?? 'new'}`;
-	const clearLocalDraft = () => {
-		if (draftSaveTimer) {
-			clearTimeout(draftSaveTimer);
-			draftSaveTimer = null;
-		}
-		try {
-			localStorage.removeItem(localDraftKey());
-		} catch {
-			// Draft cleanup is best-effort when browser storage is unavailable.
-		}
-	};
-	const scheduleLocalDraft = (_sceneKey: string, unsaved: boolean) => {
-		if (!draftHydrated || viewOnly || !draftsEnabled || accountSessionActive || animationTutorialActive || videoController) return;
-		if (draftSaveTimer) clearTimeout(draftSaveTimer);
-		draftSaveTimer = null;
-		if (!unsaved) {
-			clearLocalDraft();
-			return;
-		}
-		draftSaveTimer = setTimeout(() => {
-			draftSaveTimer = null;
-			try {
-				const draft: StoredDraft = { document: currentSerializedDocument(), updatedAt: Date.now() };
-				localStorage.setItem(localDraftKey(), JSON.stringify(draft));
-			} catch {
-				// Keep editing normally if the browser cannot persist a local draft.
-			}
-		}, 500);
-	};
+	const clearLocalDraft = () => persistenceController.clearDraft();
+ // Explicit arguments preserve the legacy Svelte scheduling dependencies.
+ const scheduleLocalDraft = (_sceneKey:string,_unsaved:boolean) => persistenceController.scheduleDraft();
 	const applyDraftDocument = (document: SerializedPlayBuilderDocument) => {
 		const decoded = decodePlayBuilderDocument(document);
 		playEntries = decoded.plays.map((play, index) => ({
@@ -1788,20 +1707,8 @@
 		nextId = maxSceneId(playEntries[activePlayIndex].scene) + 1;
 		loadPlayAtIndex(activePlayIndex, false);
 	};
-	const restorePendingDraft = () => {
-		if (!pendingDraft) return;
-		applyDraftDocument(pendingDraft.document);
-		pendingDraft = null;
-		showDraftRestore = false;
-		draftHydrated = true;
-		showActionMessage('Draft restored');
-	};
-	const discardPendingDraft = () => {
-		clearLocalDraft();
-		pendingDraft = null;
-		showDraftRestore = false;
-		draftHydrated = true;
-	};
+	const restorePendingDraft = () => persistenceController.restoreDraft();
+ const discardPendingDraft = () => persistenceController.discardDraft();
 	$: if (draftHydrated) scheduleLocalDraft(currentSceneKey, hasUnsavedChanges);
 	const clearActionMessageTimer = () => {
 		if (actionMessageTimer !== null) clearTimeout(actionMessageTimer);
@@ -1819,110 +1726,50 @@
 		clearActionMessageTimer();
 		actionMessage = message;
 	};
-	const storedEditTokens = () => {
-		try {
-			const raw = localStorage.getItem(editTokensStorageKey);
-			if (!raw) return {} as Record<string, string>;
-			const parsed = JSON.parse(raw) as Record<string, unknown>;
-			return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
-		} catch {
-			return {} as Record<string, string>;
-		}
-	};
-	const storeEditToken = (playId: string, editToken: string) => {
-		try {
-			sessionStorage.setItem(`play-builder-edit:${playId}`, editToken);
-		} catch {
-			// Durable ownership can still be stored when session storage is unavailable.
-		}
-		try {
-			localStorage.setItem(editTokensStorageKey, JSON.stringify({ ...storedEditTokens(), [playId]: editToken }));
-		} catch {
-			// Session ownership remains available when durable browser storage is unavailable.
-		}
-	};
-	const editTokenForPlay = (playId: string) => {
-		const durableToken = storedEditTokens()[playId];
-		if (durableToken) {
-			return durableToken;
-		}
-		let sessionToken: string | null = null;
-		try {
-			sessionToken = sessionStorage.getItem(`play-builder-edit:${playId}`);
-		} catch {
-			// An unavailable storage API does not grant editing access.
-		}
-		if (sessionToken) storeEditToken(playId, sessionToken);
-		return sessionToken;
-	};
-	const createSavedPlay = async (document: SerializedPlayBuilderDocument) => {
-		const response = await fetch('/api/play-builders', {
-			method: 'POST',
-			headers: { 'content-type': 'application/json', ...(accountCsrfToken ? { 'x-caseplay-csrf': accountCsrfToken } : {}) },
-			body: JSON.stringify({ document })
-		});
-		const result = (await response.json()) as { id?: string; editToken?: string | null; accountOwned?: boolean; message?: string };
-		if (!response.ok || !result.id) throw new Error(result.message || 'Unable to save play.');
-		if (result.editToken) storeEditToken(result.id, result.editToken);
-		return result.id;
-	};
+ const editTokenStore=createEditTokenStore({durable:()=>localStorage,session:()=>sessionStorage,key:editTokensStorageKey});
+
+ const editTokenForPlay=editTokenStore.get;
+ const documentService=createBuilderDocumentService<SerializedPlayBuilderDocument>({fetch:(...args)=>fetch(...args),endpoint:'/api/play-builders',csrf:()=>accountCsrfToken,tokens:editTokenStore});
+ const createSavedPlay=documentService.create;
 	const showSavedLabel = () => {
 		saveFeedbackState = 'saved';
 	};
-	const savePlay = async (): Promise<boolean> => {
-		if (actionInProgress || !ownershipResolved || !hasUnsavedChanges || animationTutorialActive) return false;
-		const documentToSave = currentSerializedDocument();
-		const savedDocumentKey = JSON.stringify(documentToSave);
-		actionInProgress = 'save';
-        saveFeedbackState = 'idle';
-		lastSaveAttemptAt = Date.now();
-        const startedAt = lastSaveAttemptAt;
-        const minimumSavingTime = () => new Promise<void>(resolve => setTimeout(resolve, Math.max(0, 1000 - (Date.now() - startedAt))));
-		showPendingActionMessage(canEditSavedPlay ? 'Saving…' : 'Making copy…');
-		try {
-			const editToken = savedPlayId && !accountOwnedByCurrentUser ? editTokenForPlay(savedPlayId) : null;
-			if (savedPlayId && (accountOwnedByCurrentUser || editToken)) {
-				const response = await fetch(`/api/play-builders/${savedPlayId}`, {
-					method: 'PUT',
-					headers: { 'content-type': 'application/json', ...(accountCsrfToken ? { 'x-caseplay-csrf': accountCsrfToken } : {}) },
-					body: JSON.stringify({ document: documentToSave, ...(editToken ? { editToken } : {}) })
-				});
-				if (response.ok) {
-                    await minimumSavingTime();
-					canEditSavedPlay = true;
-					savedSceneKey = savedDocumentKey;
-					clearLocalDraft();
-					showSavedLabel();
-					showActionMessage('Saved');
-					return true;
-				}
-				if (response.status !== 403) {
-					const result = (await response.json()) as { message?: string };
-					throw new Error(result.message || 'Unable to save play.');
-				}
-			}
-			const id = await createSavedPlay(documentToSave);
-            await minimumSavingTime();
-			canEditSavedPlay = true;
-			savedSceneKey = savedDocumentKey;
-			clearLocalDraft();
-			showSavedLabel();
-			const confirmation = savedPlayId ? 'Copy created' : 'Saved';
-			showActionMessage(confirmation);
-			sessionStorage.setItem('play-builder-action-message', JSON.stringify({ message: confirmation, expiresAt: Date.now() + 10_000 }));
-			sessionStorage.setItem(saveLabelFeedbackStorageKey, 'saved');
-			const playQuery = playEntries.length > 1 ? `?play=${activePlayIndex + 1}` : '';
-			await goto(`/diagram/flag-football/${id}${playQuery}`, { replaceState: true, keepFocus: true, noScroll: true });
-			return true;
-		} catch (error) {
-            await minimumSavingTime();
-            saveFeedbackState = 'failed';
-			showActionMessage(error instanceof Error ? error.message : 'Unable to save play.');
-			return false;
-		} finally {
-			actionInProgress = null;
-		}
-	};
+ const persistenceController = createPersistenceController<SerializedPlayBuilderDocument,{created:boolean;id:string|null}>({
+  read:()=>({
+   key:currentSceneKey,savedKey:savedSceneKey,feedback:saveFeedbackState,busy:actionInProgress!==null,
+   canSave:ownershipResolved&&!animationTutorialActive,autoSaveEnabled,ownershipReady:ownershipResolved,
+   interactionActive:autoSaveInteractionActive,inTutorial:tutorialActive,restoring:showDraftRestore,
+   draftEnabled:draftsEnabled,draftAllowed:!viewOnly&&!accountSessionActive&&!animationTutorialActive&&!videoController,
+   draftRestoreAllowed:canEditSavedPlay,draftHydrated,draftKey:localDraftKey(),pendingDraft
+  }),
+  write:patch=>{
+   if(patch.savedKey!==undefined)savedSceneKey=patch.savedKey;
+   if(patch.feedback!==undefined)saveFeedbackState=patch.feedback;
+   if(patch.draftHydrated!==undefined)draftHydrated=patch.draftHydrated;
+   if(patch.pendingDraft!==undefined)pendingDraft=patch.pendingDraft;
+   if(patch.restoring!==undefined)showDraftRestore=patch.restoring;
+  },
+  snapshot:currentSerializedDocument,key:document=>JSON.stringify(document),
+  normalize:value=>encodePlayBuilderDocument(decodePlayBuilderDocument(value)),storage:()=>localStorage,
+  setSaving:saving=>actionInProgress=saving?'save':null,
+  onSaving:()=>showPendingActionMessage(canEditSavedPlay?'Saving…':'Making copy…'),
+  persist:documentToSave=>documentService.save(documentToSave,savedPlayId,accountOwnedByCurrentUser),
+  onSaved:async result=>{
+   canEditSavedPlay=true;
+   const confirmation=result.created?(savedPlayId?'Copy created':'Saved'):'Saved';
+   showActionMessage(confirmation);
+   if(result.created){
+    sessionStorage.setItem('play-builder-action-message',JSON.stringify({message:confirmation,expiresAt:Date.now()+10_000}));
+    sessionStorage.setItem(saveLabelFeedbackStorageKey,'saved');
+    const playQuery=playEntries.length>1?`?play=${activePlayIndex+1}`:'';
+    await goto(`/diagram/flag-football/${result.id}${playQuery}`,{replaceState:true,keepFocus:true,noScroll:true});
+   }
+  },
+  onError:error=>showActionMessage(error instanceof Error?error.message:'Unable to save play.'),
+  applyDraft:applyDraftDocument,onRestored:()=>showActionMessage('Draft restored'),
+  policy:{autoSaveIdle:autoSaveIdleDelay,autoSaveInterval:autoSaveMinimumInterval}
+ });
+ const savePlay = () => persistenceController.save();
 	const makeCopyFromSharedPlay = async () => {
 		if (!viewOnly || !savedPlayId || actionInProgress !== null) return;
 		actionInProgress = 'save';
@@ -1937,39 +1784,10 @@
 			actionInProgress = null;
 		}
 	};
-	const scheduleAutoSave = (
-		sceneKey: string,
-		unsaved: boolean,
-		enabled: boolean,
-		ownershipReady: boolean,
-		currentAction: typeof actionInProgress,
-		interactionActive: boolean,
-		inTutorial: boolean
-	) => {
-		if (autoSaveTimer !== null) clearTimeout(autoSaveTimer);
-		autoSaveTimer = null;
-		if (!enabled || !unsaved || !ownershipReady || currentAction !== null || interactionActive || inTutorial || showDraftRestore) return;
-		const millisecondsSinceLastSave = Date.now() - lastSaveAttemptAt;
-		const writeThrottleDelay = Math.max(0, autoSaveMinimumInterval - millisecondsSinceLastSave);
-		autoSaveTimer = setTimeout(
-			() => {
-				autoSaveTimer = null;
-				if (
-					!autoSaveEnabled ||
-					!hasUnsavedChanges ||
-					currentSceneKey !== sceneKey ||
-					!ownershipResolved ||
-					actionInProgress !== null ||
-					autoSaveInteractionActive ||
-					tutorialActive ||
-					showDraftRestore
-				)
-					return;
-				void savePlay();
-			},
-			Math.max(autoSaveIdleDelay, writeThrottleDelay)
-		);
-	};
+ const scheduleAutoSave = (
+  _sceneKey:string,_unsaved:boolean,_enabled:boolean,_ownershipReady:boolean,
+  _currentAction:typeof actionInProgress,_interactionActive:boolean,_inTutorial:boolean
+ ) => persistenceController.scheduleAutoSave();
 	const darkerExportColor = (hex: string) => {
 		const value = Number.parseInt(hex.slice(1), 16);
 		const channel = (shift: number) => Math.max(0, Math.round(((value >> shift) & 0xff) * 0.95));
@@ -2132,6 +1950,7 @@
 			paddingLeft: Number.parseFloat(style?.paddingLeft ?? '') || 16
 		};
 	};
+ const exportController=createBuilderExportController();
  $: animatedPlayIndexes = playEntries.flatMap((play,index) => animationDuration(index === activePlayIndex ? animation : play.animation) > 0 ? [index] : []);
  const exportImage = async (format: 'png'|'jpg'|'webp'|'pdf') => exportBatch(format,false);
  const exportBatch = async (format: string, all = true) => {
@@ -2140,32 +1959,23 @@
   pauseAnimation();commitAnimation();storeActivePlayState();
   const restore={index:activePlayIndex,scene:sceneSnapshot(),step:animationStep,time:animationTime,preview:animationPreview,open:animationOpen,selection:selectedTargets,tool};
   const controller=new AbortController();videoController=controller;videoProgress=0;actionInProgress=format as 'png'|'jpg'|'webp'|'pdf'|VideoFormat;
-  const files:Record<string,Uint8Array>={},canvases:HTMLCanvasElement[]=[];
+
   const eligible=playEntries.map((_,index)=>index);
-  const indexes=all?eligible:[eligible.includes(activePlayIndex)?activePlayIndex:eligible[0]].filter(index=>index!==undefined);
+  const indexes=selectExportIndexes(playEntries.length,activePlayIndex,all,eligible);
   if(!indexes.length){actionInProgress=null;videoController=null;return;}
 
   try {
-   for(let count=0;count<indexes.length;count++){
-    controller.signal.throwIfAborted();loadPlayAtIndex(indexes[count],false);await tick();
-    const options={...exportRenderOptions(format === 'pdf'?'pdf':format === 'jpg'?'jpg':'png'),prompt:exportPromptOptions(),assetCache:new Map<string,Promise<string>>()};
-    let blob:Blob;
-     if(indexes[count]===restore.index){animationPreview=true;applyScene(restore.scene);await tick();}
-     videoProgress=Math.round((count+.2)/indexes.length*100);
-     const canvas=await renderPlayBuilderCanvas(svg,options);
-     videoProgress=Math.round((count+.8)/indexes.length*100);
-     if(format==='pdf'){canvases.push(canvas);continue;}
-     blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error('Unable to create image.')),`image/${format==='jpg'?'jpeg':format}`,0.94));
-    videoProgress=Math.round((count+1)/indexes.length*100);controller.signal.throwIfAborted();
-    const baseName=(playEntries[indexes[count]].name.replace(/[<>:"/\\|?*]/g,'').trim() || 'Play');
-    let filename=`${baseName}.${format}`,suffix=2;
-    while(files[filename])filename=`${baseName} (${suffix++}).${format}`;
-    files[filename]=new Uint8Array(await blob.arrayBuffer());
-   }
-   controller.signal.throwIfAborted();
-   if(format==='pdf')await exportPlayBuilderPdf(canvases, all?'Plays':playEntries[restore.index].name);
-   else if(!all || indexes.length===1){const [name,bytes]=Object.entries(files)[0];const url=URL.createObjectURL(new Blob([bytes as BlobPart]));const link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}
-   else {const {zipSync}=await import('fflate');const blob=new Blob([zipSync(files,{level:0}) as BlobPart],{type:'application/zip'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=`plays-${format}.zip`;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+   await exportController.images({indexes,signal:controller.signal,progress:value=>videoProgress=value,
+    render:async index=>{
+     loadPlayAtIndex(index,false);await tick();
+     const options={...exportRenderOptions(format==='pdf'?'pdf':format==='jpg'?'jpg':'png'),prompt:exportPromptOptions(),assetCache:new Map<string,Promise<string>>()};
+     if(index===restore.index){animationPreview=true;applyScene(restore.scene);await tick();}
+     return renderPlayBuilderCanvas(svg,options);
+    },
+    encode:async(canvas,index)=>({name:exportFilename(playEntries[index].name,format),blob:await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error('Unable to create image.')),`image/${format==='jpg'?'jpeg':format}`,0.94))}),
+    pdf:format==='pdf'?canvases=>exportPlayBuilderPdf(canvases,all?'Plays':playEntries[restore.index].name):undefined,
+    download:async files=>downloadBuilderFile(await packageBuilderExports(files,`plays-${format}.zip`))
+   });
    showActionMessage(`${format.toUpperCase()} exported`);
   }catch(error){showActionMessage(controller.signal.aborted?'Export canceled':error instanceof Error?error.message:'Unable to export plays.');}
   finally{loadPlayAtIndex(restore.index,false);animationStep=restore.step;animationTime=restore.time;animationPreview=restore.preview;animationOpen=restore.open;applyScene(restore.scene);selectedTargets=restore.selection;tool=restore.tool;refreshSelectionUi();actionInProgress=null;videoController=null;}
@@ -2181,50 +1991,28 @@
   const selected=playEntries[activePlayIndex];
   const jobs=structuredClone(all?eligible:[animationDuration(selected.animation)>0?selected:eligible[0]]);
   const settings=exportRenderOptions('png'),prompt=exportPromptOptions(),assetCache=new Map<string,Promise<string>>();
-  if(draftSaveTimer)clearTimeout(draftSaveTimer);
+  persistenceController.cancelDraft();
   const controller=new AbortController();videoController=controller;videoProgress=0;actionInProgress=format;
-  const progress=jobs.map(()=>0);let captureQueue=Promise.resolve();
-  // Freeze the visible field. Frame generation uses its hidden SVG without changing play tabs.
-  const frozen=svg.cloneNode(true) as SVGSVGElement;
-  frozen.setAttribute('data-export-preview','');frozen.setAttribute('aria-hidden','true');frozen.removeAttribute('role');
-  Object.assign(frozen.style,{position:'absolute',inset:'0',width:'100%',height:'100%',pointerEvents:'none',zIndex:'50',visibility:'visible'});
-  const ids=new Map(Array.from(frozen.querySelectorAll('[id]')).map(node=>[node.id,`export-preview-${node.id}`]));
-  for(const node of [frozen,...Array.from(frozen.querySelectorAll('*'))]){for(const attribute of Array.from(node.attributes)){let value=attribute.value;for(const [id,replacement] of ids){value=value.replaceAll(`url(#${id})`,`url(#${replacement})`);if(value===`#${id}`)value=`#${replacement}`;}if(attribute.name==='id')value=ids.get(value)??value;if(value!==attribute.value)node.setAttribute(attribute.name,value);}(node as SVGElement).style.pointerEvents='none';}
-  const previousVisibility=svg.style.visibility;svg.parentElement!.appendChild(frozen);svg.style.visibility='hidden';
+  const unfreeze=freezeBuilderSurface(svg);
+  const renderer=createQueuedFrameRenderer<PlayEntry,Promise<HTMLCanvasElement>,HTMLCanvasElement>({
+   apply:async(job,time)=>{fieldSettings={...job.settings};animationTime=time;applyScene(evaluateAnimation(job,time));await tick();},
+   capture:job=>renderPlayBuilderCanvas(svg,videoRenderOptions(job)),rasterize:frame=>frame
+  });
+  const videoGrass=(job:PlayEntry)=>{const palette=fieldColorOptions.find(option=>option.id===job.settings.fieldColor)??fieldColorOptions[0];return `rgb(${[1,3,5].map(index=>Math.round(parseInt(palette.endZone.slice(index,index+2),16)*.8)).join(', ')})`;};
+  const videoRenderOptions=(job:PlayEntry)=>({...settings,...(exportBackground==='grass'?{backgroundColor:videoGrass(job)}:{}),prompt,assetCache});
   animationPreview=true;
   try{
-   const {concurrentVideoExports}=await import('$lib/play-builder-video-batch');
    const memory=(navigator as Navigator&{deviceMemory?:number}).deviceMemory??8;
    const parallelism=(navigator.hardwareConcurrency??2)<4||memory<=4?1:2;
-   const results=await concurrentVideoExports(jobs,parallelism,async(job,index)=>{
-    const palette=fieldColorOptions.find(option=>option.id===job.settings.fieldColor)??fieldColorOptions[0];
-    const grass=`rgb(${[1,3,5].map(index=>Math.round(parseInt(palette.endZone.slice(index,index+2),16)*.8)).join(', ')})`;
-    const options={...settings,...(exportBackground==='grass'?{backgroundColor:grass}:{}),prompt,assetCache};
-    const draw=async(time:number)=>{
-     let raster!:Promise<HTMLCanvasElement>;
-     const capture=captureQueue.then(async()=>{
-      controller.signal.throwIfAborted();fieldSettings={...job.settings};animationTime=time;
-      applyScene(evaluateAnimation(job,time));await tick();controller.signal.throwIfAborted();
-      // renderPlayBuilderCanvas clones the complete SVG synchronously before its first await.
-      raster=renderPlayBuilderCanvas(svg,options);raster.catch(()=>{});
-     });
-     captureQueue=capture.catch(()=>{});await capture;return raster;
-    };
-    const blob=(await downloadBrowserVideo(format,animationDuration(job.animation),draw,controller.signal,value=>{progress[index]=value;videoProgress=Math.round(progress.reduce((a,b)=>a+b,0)/jobs.length);},job.name,false,grass,2))!;
-    return {name:job.name,blob};
-   },controller.signal,error=>controller.abort(error));
-   controller.signal.throwIfAborted();
-   const files:Record<string,Uint8Array>={};
-   for(const result of results){const base=(result.name.replace(/[<>:"/\\|?*]/g,'').trim()||'Play')+' Animation';let name=`${base}.${format}`,suffix=2;while(files[name])name=`${base} (${suffix++}).${format}`;files[name]=new Uint8Array(await result.blob.arrayBuffer());}
-   const entries=Object.entries(files);let blob:Blob,name:string;
-   if(entries.length===1){name=entries[0][0];blob=new Blob([entries[0][1] as BlobPart]);}
-   else{const {zipSync}=await import('fflate');name=`plays-${format}.zip`;blob=new Blob([zipSync(files,{level:0}) as BlobPart],{type:'application/zip'});}
-   controller.signal.throwIfAborted();const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+   const results=await exportController.videos({jobs,parallelism,renderer,signal:controller.signal,abort:error=>controller.abort(error),progress:value=>videoProgress=value,
+    encode:async(job,draw,progress)=>({name:exportFilename(job.name,format,true),blob:(await downloadBrowserVideo(format,animationDuration(job.animation),draw,controller.signal,progress,job.name,false,videoGrass(job),2))!})
+   });
+   controller.signal.throwIfAborted();const file=await packageBuilderExports(results,`plays-${format}.zip`);controller.signal.throwIfAborted();downloadBuilderFile(file);
    showActionMessage(`${format.toUpperCase()} exported`);
   }catch(error){const reason=controller.signal.reason;showActionMessage(controller.signal.aborted&&!(reason instanceof Error&&reason.name!=='AbortError')?'Export canceled':error instanceof Error?error.message:'Unable to export video in this browser.');}
   finally{
-   await captureQueue;fieldSettings=restore.settings;animationStep=restore.step;animationTime=restore.time;animationPreview=restore.preview;applyScene(restore.scene);selectedTargets=restore.selection;selectedDrawingIds=restore.drawings;drawingOptions=restore.drawingOptions;drawingColorOptions=restore.drawingColorOptions;tool=restore.tool;refreshSelectionUi();
-   await tick();svg.style.visibility=previousVisibility;frozen.remove();actionInProgress=null;videoController=null;scheduleLocalDraft(currentSceneKey,hasUnsavedChanges);
+   await renderer.idle();fieldSettings=restore.settings;animationStep=restore.step;animationTime=restore.time;animationPreview=restore.preview;applyScene(restore.scene);selectedTargets=restore.selection;selectedDrawingIds=restore.drawings;drawingOptions=restore.drawingOptions;drawingColorOptions=restore.drawingColorOptions;tool=restore.tool;refreshSelectionUi();
+   await tick();unfreeze();actionInProgress=null;videoController=null;scheduleLocalDraft(currentSceneKey,hasUnsavedChanges);
   }
  };
 
@@ -2656,16 +2444,9 @@
 	const removeLayer = (type: LayerType, id: number) => {
 		layerOrder = layerOrder.filter((layer) => layer.type !== type || layer.id !== id);
 	};
-	const clearPlacementSnap = () => {
-		if (placementSnapTimer !== null) clearTimeout(placementSnapTimer);
-		placementSnapTimer = null;
-		placementSnapX = null;
-	};
-	const nearestSnapX = (candidates: number[], pointerX: number) => {
-		if (candidates.length === 0) return null;
-		const nearest = candidates.reduce((closest, candidate) => (Math.abs(candidate - pointerX) < Math.abs(closest - pointerX) ? candidate : closest));
-		return Math.abs(nearest - pointerX) <= placementSnapThreshold ? nearest : null;
-	};
+ const placementController=createPlacementController({threshold:placementSnapThreshold,delay:1000,write:value=>placementSnapX=value});
+ const clearPlacementSnap=placementController.clear;
+ const nearestSnapX=placementController.nearest;
 	const nearestMarkerToPoint = (point: Point, excludedMarkerId?: number) => {
 		const candidates = markers.filter((marker) => marker.id !== excludedMarkerId);
 		if (candidates.length === 0) return null;
@@ -2682,15 +2463,7 @@
 			: guides.map((guide) => guide.x);
 		const targetX = nearestSnapX(priorityCandidates, point.x) ?? nearestSnapX(fieldSnapXs, point.x);
 		if (targetX === null) return;
-		if (instant) {
-			placementSnapX = targetX;
-			return;
-		}
-		placementSnapTimer = setTimeout(() => {
-			placementSnapTimer = null;
-			if ((!isGuideTool(tool) && tool !== 'ball') || hoveringElement || drawing || dragTarget || activeFreeStroke) return;
-			placementSnapX = targetX;
-		}, 1000);
+  placementController.schedule(targetX,()=>!((!isGuideTool(tool)&&tool!=='ball')||hoveringElement||drawing||dragTarget||activeFreeStroke),instant);
 	};
 	const scheduleDragSnap = (target: DragTarget, pointerX: number, instant = false) => {
 		clearPlacementSnap();
@@ -2723,14 +2496,7 @@
 			markers = markers.map((marker) => (marker.id === targetId ? { ...marker, x: targetX } : marker));
 			paths = paths.map((path) => (path.startMarkerId === targetId ? withPathStart(path, { ...pathStart(path), x: targetX }) : path));
 		};
-		if (instant) {
-			applySnap();
-			return;
-		}
-		placementSnapTimer = setTimeout(() => {
-			placementSnapTimer = null;
-			applySnap();
-		}, 1000);
+  placementController.schedule(targetX,()=>!!dragTarget?.moved&&dragTarget.type===targetType&&dragTarget.id===targetId,instant,applySnap);
 	};
 	const freehandPath = (points: Point[]) => {
 		if (points.length === 0) return '';
@@ -3928,10 +3694,24 @@
   if (!event.repeat || ['ArrowLeft', 'ArrowRight'].includes(event.key)) action();
   return true;
  };
-	const heldToolKeys=new Set<string>();
+ const toolController=createToolController<ActiveTool,{id:GuideColor;label:string}>({
+  tools:()=>tools,read:()=>({selected:tool,preset:toolbarEditorTool}),write:patch=>{if(patch.selected!==undefined)tool=patch.selected;if(patch.preset!==undefined)toolbarEditorTool=patch.preset;},
+  allowed:next=>!(animationPreview&&!['laser','select'].includes(next))&&!suppressNextClick,
+  onAttempt:next=>{if(next!=='laser')spotlightEnabled=false;},
+  beforeSelect:(next,previous)=>{if(previous==='laser'&&next!=='laser')releaseLaserDrawings();if(hasActiveInlineEditor())commitActiveEditor();clearDeleteState();clearPlacementSnap();lastPlacementHoverPoint=null;},
+  afterSelect:next=>{if(next==='laser')showAnnotationPointer();if(next!=='select')completeTutorialAction(`tool:${next}`);},
+  toggleOff:next=>next==='free-draw'?'select':undefined,colors:id=>toolColorOptions(id as Tool)
+ });
+ const heldToolKeys=toolController.heldKeys;
+ const keyboardCommands=createBuilderCommandController({
+  selectAll:()=>{window.getSelection()?.removeAllRanges();selectedTargets=allElementTargets();selectedDrawingIds=freeStrokes.map(stroke=>stroke.id);tool='select';singleMarqueeSelection=false;refreshSelectionUi();},
+  copy:copySelectedElements,paste:()=>{pasteElements();},
+  cut:()=>{if(copySelectedElements())builderController.cut(()=>{const drawingIds=[...selectedDrawingIds];for(const target of [...selectedTargets])removeElementTarget(target);freeStrokes=freeStrokes.filter(stroke=>!drawingIds.includes(stroke.id));selectedTargets=[];selectedDrawingIds=[];clearDeleteState();if(animation)commitAnimation();return true;});},
+  undo,redo,canUndo:()=>controllerStatus.canUndo,canRedo:()=>controllerStatus.canRedo
+ });
  let pendingPlaybackToolKey:string|null=null;
  const releaseToolShortcut=(event:KeyboardEvent)=>{
-  heldToolKeys.delete(event.code);
+  toolController.release(event.code);
   if(pendingPlaybackToolKey!==event.code)return;
   pendingPlaybackToolKey=null;
   if(event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||actionInProgress||tutorialActive||!animation)return;
@@ -3939,13 +3719,15 @@
   else{const index=animation.steps.findIndex((_,i)=>stepTime(animation!,i)>animationTime+.000001);if(index>=0)selectAnimationStep(index);}
  };
  const toolColorOptions=(id:Tool)=>id==='laser'?laserColors:id==='deflag'?deflagColors:id==='bean-bag'?beanBagColors:playerKinds.includes(id as PlayerKind)?playerColors:id==='free-draw'?freeDrawColors:isArrowKind(id)||id==='line-of-scrimmage'||id==='line-to-gain'?guideColors:[];
+ const toolbarLabels=(letters:string|undefined)=>Object.fromEntries(tools.map(item=>[item.id,playerToolText(item.label,letters)]));
+ const toolbarShortcuts=(primary:string,alternate:string)=>Object.fromEntries(tools.map(item=>[item.id,toolController.displayKeys(item.shortcutKeys,primary,alternate)]));
  const toolColorShortcutKeys=(id:Tool,index:number)=>{const definition=tools.find(item=>item.id===id);return definition?[...displayedToolShortcutKeys(definition),String(index===9?0:index+1)]:[];};
  const applyToolColorShortcut=(event:KeyboardEvent)=>{
-  const digit=/^(?:Digit|Numpad)([0-9])$/.exec(event.code)?.[1];if(!digit||event.ctrlKey||event.metaKey)return false;
-  const candidate=tools.find(item=>{const keys=item.shortcut.split('+'),letter=keys.at(-1)!;return heldToolKeys.has(`Key${letter.toUpperCase()}`)&&keys.includes('shift')===event.shiftKey&&keys.includes('alt')===event.altKey&&toolColorOptions(item.id).length>0;});
-  if(!candidate||viewOnly&&!(presentation&&candidate.id==='laser')||animationPreview&&!['laser','free-draw'].includes(candidate.id))return false;
+  const chord=toolController.colorChord(event);if(!chord)return false;
+  const candidate={id:chord.tool};
+  if(viewOnly&&!(presentation&&candidate.id==='laser')||animationPreview&&!['laser','free-draw'].includes(candidate.id))return false;
   pendingPlaybackToolKey=null;
-  const index=digit==='0'?9:Number(digit)-1,color=toolColorOptions(candidate.id)[index];
+  const color=chord.color;
   if(!color){event.preventDefault();event.stopImmediatePropagation();return true;}
   event.preventDefault();event.stopImmediatePropagation();
   if(candidate.id==='free-draw'){selectTool('free-draw');freeDrawColor=color.id;freeDrawMode='draw';}
@@ -3956,7 +3738,7 @@
   if((event.key==='Enter'||event.key==='Escape')&&textInput(event.target)&&!(event.target instanceof HTMLTextAreaElement)){
    const input=textInput(event.target)!;queueMicrotask(()=>{if(document.activeElement===input)input.blur();focusedTextInput=null;});
   }
-  if(event.code.startsWith('Key'))heldToolKeys.add(event.code);
+  toolController.hold(event.code);
   if(event.key==='F11'&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey){
    event.preventDefault();event.stopImmediatePropagation();
    if(!event.repeat&&!tutorialActive&&actionInProgress===null)void togglePresentation();
@@ -3980,15 +3762,7 @@
    return;
   }
   const inBuilder=builderRoot?.contains(event.target as Node)||(event.target as Element)?.closest('[data-animation-ui],[data-draggable-popover]')||event.target===document.body;
-  if(!viewOnly&&!animationPreview&&!videoController&&!tutorialActive&&actionInProgress===null&&inBuilder&&!editingText&&(event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey&&['a','c','x','v'].includes(event.key.toLowerCase())){
-   const key=event.key.toLowerCase();if(key==='c'&&window.getSelection()?.toString())return;
-   event.preventDefault();event.stopImmediatePropagation();
-   if(key==='a'){window.getSelection()?.removeAllRanges();selectedTargets=allElementTargets();selectedDrawingIds=freeStrokes.map(stroke=>stroke.id);tool='select';singleMarqueeSelection=false;refreshSelectionUi();}
-   else if(key==='c')copySelectedElements();
-   else if(key==='v')pasteElements();
-   else if(copySelectedElements())builderController.cut(()=>{const drawingIds=[...selectedDrawingIds];for(const target of [...selectedTargets])removeElementTarget(target);freeStrokes=freeStrokes.filter(stroke=>!drawingIds.includes(stroke.id));selectedTargets=[];selectedDrawingIds=[];clearDeleteState();if(animation)commitAnimation();return true;});
-   return;
-  }
+  if(keyboardCommands.clipboard(event,!viewOnly&&!animationPreview&&!videoController&&!tutorialActive&&actionInProgress===null&&!!inBuilder&&!editingText,!!window.getSelection()?.toString()))return;
 
   if((event.ctrlKey||event.metaKey)&&event.shiftKey&&!event.altKey&&event.key.toLowerCase()==='l'&&!editingText&&!tutorialActive&&actionInProgress===null&&(!viewOnly||presentation)){event.preventDefault();event.stopImmediatePropagation();if(!event.repeat)toggleSpotlight();return;}
   if(presentation&&!(event.target as Element)?.closest('input:not([type="range"]),textarea,select,[contenteditable="true"]')){
@@ -4178,18 +3952,7 @@
 			}
 			return;
 		}
-		if ((event.ctrlKey || event.metaKey) && !event.altKey) {
-			const key = event.key.toLowerCase();
-			const isRedoShortcut = (key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey);
-			const isUndoShortcut = key === 'z' && !event.shiftKey;
-			if (isRedoShortcut || isUndoShortcut) {
-				event.preventDefault();
-				if (isRedoShortcut) {
-					if (controllerStatus.canRedo) redo();
-				} else if (controllerStatus.canUndo) undo();
-				return;
-			}
-		}
+		if(keyboardCommands.history(event))return;
 		if (editingPlayId !== null) {
 			if (event.key === 'Escape') {
 				event.preventDefault();
@@ -4356,8 +4119,7 @@
 			return;
 		}
 		if (event.ctrlKey || event.metaKey) return;
-		const pressedShortcut = `${event.altKey ? 'alt+' : ''}${event.shiftKey ? 'shift+' : ''}${event.key.toLowerCase()}`;
-		const selectedTool = tools.find((item) => item.shortcut === pressedShortcut);
+		const selectedTool=toolController.shortcut(event);
 		if (!selectedTool) return;
 		event.preventDefault();
 		selectTool(selectedTool.id);
@@ -4853,6 +4615,17 @@
 		tutorialActive = true;
 		tutorialDriver.drive();
 	};
+ const animationTutorialSession=createBuilderTutorialController({
+  capture:()=>({backup:builderSnapshot(),history:builderController.exportHistory(),feedback:saveFeedbackState,tool,rate:animationRate,loop:animationLoop,ghosts:animationGhosts,open:animationOpen,time:animationTime,preview:animationPreview,url:window.location.href}),
+  suspend:()=>{tutorialActive=true;animationTutorialActive=true;document.body.classList.add('animation-tutorial-active');persistenceController.cancelDraft();persistenceController.cancelAutoSave();},
+  restore:previous=>{
+   pauseAnimation();drawingOptions=null;selectedDrawingIds=[];clearEditorState();editingPlayId=null;showSetupConfirm=false;animationOpen=false;
+   applyBuilderState(previous.backup);builderController.restoreHistory(previous.history);
+   animationRate=previous.rate;animationLoop=previous.loop;animationGhosts=previous.ghosts;tool=previous.tool;animationOpen=previous.open;
+   if(previous.preview)showAnimationTime(previous.time);saveFeedbackState=previous.feedback;replaceState(previous.url,{});
+  },
+  cleanup:()=>{document.body.classList.remove('animation-tutorial-active');tutorialDriver=null;void tick().then(()=>{animationTutorialActive=false;tutorialActive=false;dismissClockEditors();focusedTextInput=null;suppressClockClick=false;suppressNextClick=false;scheduleLocalDraft(currentSceneKey,hasUnsavedChanges);});}
+ });
  const startAnimationEditorTutorial = async () => {
   if (viewOnly || actionInProgress || animationTutorialActive) return;
   animationTutorialAttention = false;
@@ -4860,19 +4633,8 @@
   tutorialDriver?.destroy();
   commitActiveEditor();
   commitAnimation();
-  const backup = builderSnapshot();
-  const previousHistory = builderController.exportHistory();
-  const previousFeedback = saveFeedbackState;
-  const previousTool = tool;
-  const previousRate = animationRate, previousLoop = animationLoop, previousGhosts = animationGhosts;
-  const previousOpen = animationOpen;
-  const previousTime = animationTime, previousPreview = animationPreview;
-  const originalUrl = window.location.href;
-  tutorialActive = true;
-  animationTutorialActive = true;
-  document.body.classList.add('animation-tutorial-active');
-  if (draftSaveTimer) clearTimeout(draftSaveTimer);
-  if (autoSaveTimer) clearTimeout(autoSaveTimer);
+  if(!animationTutorialSession.begin())return;
+  try {
   pauseAnimation();
   storeActivePlayState();
   playEntries = [...playEntries, {id:nextPlayEntryId++,name:'Tutorial',scene:blankScene(),settings:{...defaultPlayBuilderFieldSettings(),playerLetters:defaultPlayerLetters}}];
@@ -4941,53 +4703,19 @@
    drawingMoved:()=>{const point=freeStrokes.find(stroke=>stroke.id===practiceStrokeId)?.points[0];return !!point&&!!practiceOrigin&&Math.hypot(point.x-practiceOrigin.x,point.y-practiceOrigin.y)>3;},
    drawingConfigured:()=>!!animationContent.animation?.drawings?.some(item=>item.id===practiceStrokeId&&item.stepId===animation!.steps[animationStep].id&&['linear','jump'].includes(item.mode)),
    register:tour=>tutorialDriver=tour,
-   finish:()=>{
-    pauseAnimation(); drawingOptions=null;selectedDrawingIds=[];clearEditorState(); editingPlayId=null; showSetupConfirm=false;
-    document.body.classList.remove('animation-tutorial-active');
-    animationOpen=false;
-    applyBuilderState(backup);
-    builderController.restoreHistory(previousHistory);
-    animationRate=previousRate; animationLoop=previousLoop; animationGhosts=previousGhosts;
-    tool=previousTool; animationOpen=previousOpen;
-    if(previousPreview) showAnimationTime(previousTime);
-    saveFeedbackState=previousFeedback;
-    replaceState(originalUrl,{});
-    tutorialDriver=null;
-    void tick().then(()=>{animationTutorialActive=false;tutorialActive=false;scheduleLocalDraft(currentSceneKey,hasUnsavedChanges);});
-   }
+   finish:animationTutorialSession.finish
   });
+  }catch(error){animationTutorialSession.finish();throw error;}
  };
 	 const showAnnotationPointer=()=>{pointerOnField=true;updateLaserPointer(lastAnnotationPoint??hoverPoint??{x:500,y:242});};
 const toggleSpotlight=()=>{spotlightEnabled=!spotlightEnabled;releaseLaserDrawings();if(spotlightEnabled)tool='laser';if(tool==='laser')showAnnotationPointer();toolbarEditorTool=null;};
- const selectTool = (nextTool: ActiveTool) => {
-  if(nextTool!=='laser')spotlightEnabled=false;
-		if (animationPreview && !['laser','select'].includes(nextTool)) return;
-		if (suppressNextClick) return;
-		if (tool === 'laser' && nextTool !== 'laser') releaseLaserDrawings();
-		if (hasActiveInlineEditor()) commitActiveEditor();
-		clearDeleteState();
-		clearPlacementSnap();
-		lastPlacementHoverPoint = null;
-		if (toolbarEditorTool !== null && toolbarEditorTool !== nextTool) toolbarEditorTool = null;
-		tool = nextTool;
-		if(nextTool==='laser')showAnnotationPointer();
-		if (nextTool !== 'select') completeTutorialAction(`tool:${nextTool}`);
-	};
+ const selectTool = (nextTool:ActiveTool) => toolController.select(nextTool);
  const activateLaserMode=()=>{if(spotlightEnabled){spotlightEnabled=false;releaseLaserDrawings();}selectTool('laser');};
-	const activateToolbarTool = (nextTool: Tool) => {
-  if(nextTool==='free-draw' && tool==='free-draw'){selectTool('select');return;}
-		if (toolbarEditorTool === nextTool) {
-			toolbarEditorTool = null;
-			return;
-		}
-		selectTool(nextTool);
-	};
+ const activateToolbarTool = (nextTool:Tool) => toolController.activate(nextTool);
 	const registerLaserToolbarClick = (nextTool: Tool) => {
 		if (nextTool !== 'laser') return;
 		const now = performance.now();
-		laserToolbarClickTimes = [...laserToolbarClickTimes.filter((clickedAt) => now - clickedAt <= 5000), now];
-		if (laserToolbarClickTimes.length < 10) return;
-		laserToolbarClickTimes = [];
+		if(!toolController.rapidClick(nextTool,now,10,5000))return;
 		rainbowLaserEnabled = true;
 		toolbarEditorTool = null;
 		suppressLaserPresetOpenUntil = now + 500;
@@ -6274,32 +6002,7 @@ const toggleSpotlight=()=>{spotlightEnabled=!spotlightEnabled;releaseLaserDrawin
 		toolPreferencesHydrated = true;
 		restoreBuilderPreferences();
 		builderPreferencesHydrated = true;
-		if (canEditSavedPlay) {
-			try {
-				const rawDraft = localStorage.getItem(localDraftKey());
-				if (!draftsEnabled) {
-					localStorage.removeItem(localDraftKey());
-				} else if (rawDraft) {
-					const stored = JSON.parse(rawDraft) as { document?: unknown; updatedAt?: unknown };
-					const decoded = decodePlayBuilderDocument(stored.document as SerializedPlayBuilderDocument);
-					const normalizedDocument = encodePlayBuilderDocument(decoded);
-					if (JSON.stringify(normalizedDocument) !== currentSceneKey) {
-						pendingDraft = {
-							document: normalizedDocument,
-							updatedAt: typeof stored.updatedAt === 'number' ? stored.updatedAt : Date.now()
-						};
-						showDraftRestore = true;
-					} else localStorage.removeItem(localDraftKey());
-				}
-			} catch {
-				try {
-					localStorage.removeItem(localDraftKey());
-				} catch {
-					// Ignore unavailable browser storage.
-				}
-			}
-		}
-		draftHydrated = !showDraftRestore;
+		persistenceController.hydrateDraft();
 		tutorialButtonBouncing = localStorage.getItem(tutorialSeenKey) !== '1';
         animationLaunchBouncing = localStorage.getItem(animationOpenedKey) !== '1';
         animationTutorialAttention = animationLaunchBouncing && localStorage.getItem(animationTutorialSeenKey) !== '1';
@@ -6342,10 +6045,11 @@ const toggleSpotlight=()=>{spotlightEnabled=!spotlightEnabled;releaseLaserDrawin
 			tutorialDriver?.destroy();
 			clearPlacementSnap();
 			clearActionMessageTimer();
-			if (draftSaveTimer) clearTimeout(draftSaveTimer);
-			if (autoSaveTimer) clearTimeout(autoSaveTimer);
+			persistenceController.cancelDraft();
+			persistenceController.cancelAutoSave();
 			if (copyFeedbackTimer) clearTimeout(copyFeedbackTimer);
 			if (deleteTargetTimer) clearTimeout(deleteTargetTimer);
+			persistenceController.dispose();
 			annotationController.dispose();
 			document.removeEventListener('focusin',handleTextFocus,true);
    document.removeEventListener('focusout',handleTextBlur,true);
@@ -6361,21 +6065,7 @@ const toggleSpotlight=()=>{spotlightEnabled=!spotlightEnabled;releaseLaserDrawin
 <svelte:document on:fullscreenchange={syncFullscreen}/>
 <svelte:window on:click|capture={event=>{if(suppressClockClick){suppressClockClick=false;event.preventDefault();event.stopImmediatePropagation();}}} on:pointermove={movePlayDrag} on:pointerup={()=>endPlayDrag()} on:pointercancel={()=>endPlayDrag(true)} on:keyup={(event) => {releaseToolShortcut(event);placementIgnoreSnap=event.ctrlKey||event.metaKey;viewerScrubber.keyup(event);}} on:keydown|capture={(event)=>{placementIgnoreSnap=event.ctrlKey||event.metaKey;if(placementIgnoreSnap)clearPlacementSnap();}} on:blur={() => {heldToolKeys.clear();pendingPlaybackToolKey=null;endPlayDrag(true);placementIgnoreSnap=false;clearPlacementSnap();viewerScrubber.stop();}} on:keydown|capture={handleGlobalKeydown} on:beforeunload={handleBeforeUnload} />
 
-<fieldset class="contents" disabled={actionInProgress==='save'}>
-<section
- inert={actionInProgress==='save'}
-	bind:this={builderRoot}
- tabindex="-1"
- class:presentation-mode={presentation}
-	on:pointerdown={markTutorialSeen}
-	class="relative isolate border-2 border-stone-900 bg-stone-800 shadow-lg select-none"
-	class:video-exporting={videoController!==null}
-	class:view-only={viewOnly}
-	class:animation-preview={animationPreview}
- class:laser-active={tool === 'laser'}
-	class:high-contrast-mode={highContrastEnabled}
-	aria-label={viewOnly ? 'Shared flag football play diagram' : 'Flag football play builder'}
->
+<BuilderShell surface={flagFootballAnimationPresentation.overlay.surface} bind:element={builderRoot} saving={actionInProgress==='save'} {presentation} {viewOnly} preview={animationPreview} laser={tool==='laser'} exporting={videoController!==null} highContrast={highContrastEnabled} oninteract={markTutorialSeen} label={viewOnly?'Shared flag football play diagram':'Flag football play builder'}>
 {#if extendedGrassEnabled}
  <svg data-extended-grass aria-hidden="true" class="pointer-events-none absolute inset-0 -z-10 h-full w-full" viewBox={`0 0 ${extendedGrassBounds.width} ${extendedGrassBounds.height}`} preserveAspectRatio="none">
   <defs><pattern id="builder-extended-grass-stripe" width="32" height="32" patternUnits="userSpaceOnUse" patternTransform={`translate(${extendedGrassBounds.x} ${extendedGrassBounds.y}) rotate(18)`}><rect width="16" height="32" fill="rgba(255,255,255,0.025)" /></pattern></defs>
@@ -6385,81 +6075,42 @@ const toggleSpotlight=()=>{spotlightEnabled=!spotlightEnabled;releaseLaserDrawin
 {/if}
 	<div data-tutorial="draw-workspace" class="flex gap-2 p-2">
 		<div class="tool-column relative z-[60] my-auto w-10 shrink-0 sm:w-12">
-			<div class="flex w-full flex-col gap-px bg-stone-500 p-px" role="toolbar" aria-label="Drawing tools">
-				{#each toolRows as row}
-					{@const officialRow = row.some((item) => item.id === 'official-r')}
-					{@const laserRow = row.some((item) => item.id === 'laser')}
-					<div
-						data-tutorial={officialRow ? 'official-tools' : undefined}
-						class="flex min-h-0 w-full shrink-0"
-						class:flex-wrap={officialRow}
-						style={`aspect-ratio: ${laserRow ? 2 : row.some((item) => item.id === 'line-of-scrimmage') || officialRow ? 1 : row.length} / 1;`}
-					>
-						{#each row as item, itemIndex}
-							{@const toolbarPathColor = isArrowKind(item.id)
-								? toolbarArrowColor(item.id, arrowPlacementColors[item.id], tool === item.id)
-								: undefined}
-							<HoverTooltip
-								text={playerToolText(item.label,fieldSettings.playerLetters)}
-								shortcutKeys={displayedToolShortcutKeys(item)}
-								minWidthPx={0}
-								wrapperClass={officialRow ? 'flex h-1/2 w-1/2 min-w-0 shrink-0' : 'flex h-full min-w-0 flex-1'}
-							>
-								<button
-									type="button"
-									data-builder-tool
-									data-tutorial-tool={item.id}
-									aria-label={playerToolText(item.label,fieldSettings.playerLetters)}
-									aria-pressed={tool === item.id}
- disabled={animationPreview && item.id!=='laser'}
- class:animation-tool-disabled={animationPreview && item.id!=='laser'}
-									on:pointerdown={(event) => {
-                                        if (event.button !== 0) return;
-										registerLaserToolbarClick(item.id);
-										activateToolbarTool(item.id);
-									}}
-									on:click={(event) => event.detail === 0 && activateToolbarTool(item.id)}
-									on:dblclick|stopPropagation={(event) => openToolbarPresetEditor(event, item.id)}
-									on:contextmenu|preventDefault|stopPropagation={(event) => openToolbarPresetEditor(event, item.id)}
-									class="flex h-full w-full cursor-pointer flex-col items-center justify-center gap-0 bg-stone-100 text-xs font-bold text-stone-600 transition-colors hover:bg-white hover:text-stone-900 sm:text-sm"
-									class:flex-row={item.id === 'laser'}
-									class:border-r={(row.length === 2 && itemIndex === 0) || (officialRow && itemIndex % 2 === 0)}
-									class:border-b={officialRow && itemIndex < 2}
-									class:border-stone-400={(row.length === 2 && itemIndex === 0) || officialRow}
-									class:!bg-stone-900={tool === item.id}
-									class:!text-white={tool === item.id}
-								>
-									{#if isArrowKind(item.id)}
+   <BuilderToolPalette rows={toolRows} selected={tool} layout={flagFootballToolLayout} horizontal={item=>item.id==='laser'}
+ labels={toolbarLabels(fieldSettings.playerLetters)} shortcuts={toolbarShortcuts(primaryModifierKey,alternateModifierKey)} disabledTools={animationPreview?tools.filter(item=>item.id!=='laser').map(item=>item.id):[]}
+ onactivate={(item,event)=>{if(event instanceof PointerEvent)registerLaserToolbarClick(item.id as Tool);activateToolbarTool(item.id as Tool);}} onedit={(item,event)=>openToolbarPresetEditor(event,item.id as Tool)} let:item>
+ {@const toolItem=item as ToolOption}
+ {@const toolbarPathColor=isArrowKind(toolItem.id)?toolbarArrowColor(toolItem.id,arrowPlacementColors[toolItem.id],tool===toolItem.id):undefined}
+									{#if isArrowKind(toolItem.id)}
 										<svg viewBox="0 0 32 32" class="block h-8 w-8" aria-hidden="true">
 											<path
-												d={toolbarArrowShaft(item.id)}
+												d={toolbarArrowShaft(toolItem.id)}
 												fill="none"
 												stroke={toolbarPathColor}
-												stroke-width={item.id === 'run' ? 2.5 : 2.25}
-												stroke-dasharray={toolbarArrowDash(arrowPlacementStyles[item.id])}
-												stroke-linecap={arrowPlacementStyles[item.id] === 'dotted' ? 'round' : 'butt'}
+												stroke-width={toolItem.id === 'run' ? 2.5 : 2.25}
+												stroke-dasharray={toolbarArrowDash(arrowPlacementStyles[toolItem.id])}
+												stroke-linecap={arrowPlacementStyles[toolItem.id] === 'dotted' ? 'round' : 'butt'}
 											/>
-											<path d={toolbarArrowHead(item.id)} fill={toolbarPathColor} />
+											<path d={toolbarArrowHead(toolItem.id)} fill={toolbarPathColor} />
 										</svg>
-									{:else if item.image}
+									{:else if toolItem.image}
 										<img
-											src={toolbarToolImage(item, deflagPlacementColor, beanBagPlacementColor)}
+											src={toolbarToolImage(toolItem, deflagPlacementColor, beanBagPlacementColor)}
 											alt=""
 											class="h-8 w-8 object-contain"
-											class:!h-7={item.id === 'free-draw'}
-											class:!w-7={item.id === 'free-draw'}
-											style={item.id === 'laser' ? 'width: 90%; height: auto;' : undefined}
-											class:invert={item.id === 'free-draw' && tool === item.id}
+											class:!h-7={toolItem.id === 'free-draw'}
+											class:!w-7={toolItem.id === 'free-draw'}
+											style={toolItem.id === 'laser' ? 'width: 90%; height: auto;' : undefined}
+											class:invert={toolItem.id === 'free-draw' && tool === toolItem.id}
 											draggable="false"
 											decoding="async"
 										/>
-									{:else if item.icon === 'event'}
+									{:else if toolItem.icon === 'event'}
 										<svg viewBox="0 0 24 24" class="h-7 w-7" aria-hidden="true">
 											<path d="M4 5h16v11H9l-4 3v-3H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="miter" />
 											<path d="M8 9h8M8 12h5" stroke="currentColor" stroke-width="2" />
 										</svg>
-									{:else if item.icon === 'line-of-scrimmage' || item.icon === 'line-to-gain'}
-										{@const guideToolId = item.icon}
+									{:else if toolItem.icon === 'line-of-scrimmage' || toolItem.icon === 'line-to-gain'}
+										{@const guideToolId = toolItem.icon}
 										<span class="relative block h-8 w-4 border border-stone-900" style:background-color={fieldPalette.field} aria-hidden="true">
 											<span
 												class="absolute top-0.5 bottom-0.5 left-1/2 -translate-x-1/2 border-l-2"
@@ -6469,33 +6120,28 @@ const toggleSpotlight=()=>{spotlightEnabled=!spotlightEnabled;releaseLaserDrawin
 												style:border-left-color={guideColor(guidePlacementColors[guideToolId])}
 											></span>
 										</span>
-									{:else if playerKinds.includes(item.id as PlayerKind)}
-										{@const playerToolKind = item.id as PlayerKind}
+									{:else if playerKinds.includes(toolItem.id as PlayerKind)}
+										{@const playerToolKind = toolItem.id as PlayerKind}
 										{@const playerToolColor = playerPlacementColors[playerToolKind]}
 										<span
 											data-player-tool-letter
                                             class="flex h-full w-full items-center justify-center text-lg font-bold"
 											style:background-color={guideColor(playerToolColor)}
 											style:color={playerTextColor(playerToolColor)}
-											style:box-shadow={tool === item.id ? `inset 0 0 0 2px ${playerToolColor === 'white' ? '#1c1917' : '#ffffff'}` : undefined}
-											aria-hidden="true">{playerKinds.includes(item.id as PlayerKind)?teamLetter(item.id as PlayerKind,fieldSettings.playerLetters):item.symbol}</span
+											style:box-shadow={tool === toolItem.id ? `inset 0 0 0 2px ${playerToolColor === 'white' ? '#1c1917' : '#ffffff'}` : undefined}
+											aria-hidden="true">{playerKinds.includes(toolItem.id as PlayerKind)?teamLetter(toolItem.id as PlayerKind,fieldSettings.playerLetters):toolItem.symbol}</span
 										>
 									{:else}
-										<span class="text-lg" aria-hidden="true">{playerKinds.includes(item.id as PlayerKind)?teamLetter(item.id as PlayerKind,fieldSettings.playerLetters):item.symbol}</span>
+										<span class="text-lg" aria-hidden="true">{playerKinds.includes(toolItem.id as PlayerKind)?teamLetter(toolItem.id as PlayerKind,fieldSettings.playerLetters):toolItem.symbol}</span>
 									{/if}
-									{#if item.caption}
+									{#if toolItem.caption}
 										<span
 											class="max-w-full text-[8px] leading-none font-medium tracking-tight whitespace-nowrap sm:text-[9px]"
-											class:mt-px={item.id === 'line-of-scrimmage' || item.id === 'line-to-gain'}
-											class:-mt-px={item.id !== 'line-of-scrimmage' && item.id !== 'line-to-gain'}>{item.caption}</span
+											class:mt-px={toolItem.id === 'line-of-scrimmage' || toolItem.id === 'line-to-gain'}
+											class:-mt-px={toolItem.id !== 'line-of-scrimmage' && toolItem.id !== 'line-to-gain'}>{toolItem.caption}</span
 										>
 									{/if}
-								</button>
-							</HoverTooltip>
-						{/each}
-					</div>
-				{/each}
-			</div>
+   </BuilderToolPalette>
 
 			{#if toolbarEditorTool}
 				{@const toolbarPresetColor = playerKinds.includes(toolbarEditorTool as PlayerKind)
@@ -6890,7 +6536,8 @@ const toggleSpotlight=()=>{spotlightEnabled=!spotlightEnabled;releaseLaserDrawin
 					>
 						<svg viewBox="0 0 24 24" class="h-4 w-4" aria-hidden="true">
 							<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2" />
-							<path d="M9.7 9a2.5 2.5 0 1 1 3.1 2.4c-.8.3-.8.9-.8 1.6M12 17h.01" fill="none" stroke="currentColor" stroke-width="2" />
+							<path d="M9.7 9a2.5 2.5 0 1 1 3.1 2.4c-.8.3-.8.9-.8 1.6" fill="none" stroke="currentColor" stroke-width="2" />
+       <circle cx="12" cy="17" r="1" fill="currentColor" />
 						</svg>
 					</BuilderActionButton>
 					<BuilderActionButton
@@ -8434,7 +8081,7 @@ const toggleSpotlight=()=>{spotlightEnabled=!spotlightEnabled;releaseLaserDrawin
  </g>
  {/if}
 {#if animation && animationOpen && !viewOnly && !animationPreview && passBallId===null}
-							<AnimationOverlay bind:this={animationOverlay}
+							<AnimationOverlay {...flagFootballAnimationPresentation.overlay} bind:this={animationOverlay}
 								animation={animationContent.animation!}
 								scene={animationContent.scene}
 								stepIndex={animationStep}
@@ -8449,7 +8096,10 @@ const toggleSpotlight=()=>{spotlightEnabled=!spotlightEnabled;releaseLaserDrawin
 								onchange={updateAnimationMotion}
  ondraw={(active) => (animationDrawingRoute = active)}
  onselect={selectAnimationObject}
-							/>
+							>
+ <svelte:fragment slot="marker" let:marker><MarkerArtwork marker={marker as FieldMarker}/></svelte:fragment>
+ <svelte:fragment slot="path" let:arrow><ArrowArtwork arrow={arrow as FieldPath}/></svelte:fragment>
+ </AnimationOverlay>
 						{/if}
                         <g data-animation-selected-overlay data-export-exclude>
  {#if animation&&animationOpen&&animationStep>0&&!animationPreview&&passBallId===null}
@@ -8778,7 +8428,7 @@ const toggleSpotlight=()=>{spotlightEnabled=!spotlightEnabled;releaseLaserDrawin
 	{#if animation && animationOpen && (!viewOnly||presentation)}
 		<BuilderAnimationDock fullscreenRoot={presentation?builderRoot:null} left={animationDockLeft} width={animationDockWidth} hidden={videoController !== null || showSetupConfirm || showSettings || showExportSettings || showFeedback || showHelp || tutorialActive && !animationTutorialActive}>
 			<fieldset class="contents" disabled={actionInProgress==='save'}>
-   <AnimationPanel
+   <AnimationPanel {...flagFootballAnimationPresentation.panel}
 				animation={animationContent.animation!}
 				scene={animationContent.scene}
 				stepIndex={animationStep}
@@ -8793,7 +8443,7 @@ const toggleSpotlight=()=>{spotlightEnabled=!spotlightEnabled;releaseLaserDrawin
 				bind:rate={animationRate}
 				bind:loop={animationLoop}
 				bind:ghosts={animationGhosts}
-				onchange={changeAnimation}
+				onchange={(next,index)=>changeAnimation(next as PlayAnimation,index)}
 				onstep={(index) => { if (hasActiveInlineEditor()) commitActiveEditor(); selectAnimationStep(index); }}
 				onseek={seekAnimation}
  onshuttle={shuttleAnimation}
@@ -8810,8 +8460,7 @@ const toggleSpotlight=()=>{spotlightEnabled=!spotlightEnabled;releaseLaserDrawin
 		</BuilderAnimationDock>
 	{/if}
 
-</section>
-</fieldset>
+</BuilderShell>
 
 {#snippet exportColorSpectrum(picker: 'background' | 'border', color: string)}
 	{@const selection = hexToHueLightness(color)}
@@ -9689,18 +9338,6 @@ const toggleSpotlight=()=>{spotlightEnabled=!spotlightEnabled;releaseLaserDrawin
 {/if}
 
 <style>
- .presentation-mode{width:100vw;height:100dvh;border:0;box-shadow:none;outline:none;--builder-action-scale:1;}
- .presentation-mode [data-tutorial='draw-workspace']{height:100%;width:100%;padding:8px;gap:0;}
- .presentation-mode .tool-column,.presentation-mode :global(.top-action-toolbar){display:none!important;}
- .presentation-mode .play-builder-interaction{width:100%;height:100%;justify-content:center;}
- .presentation-mode .field-canvas{width:min(100%,calc((100dvh - 96px)*1000/484));flex-shrink:1;}
- .presentation-mode :global(.bottom-action-toolbar),.presentation-mode :global(.play-management-toolbar){bottom:8px!important;}
- .presentation-mode :global(.play-management-toolbar){right:60%!important;}
- .presentation-mode.view-only .field-canvas,.presentation-mode.view-only .field-canvas :global(*){pointer-events:auto!important;cursor:default!important;}
- .presentation-mode.laser-active .field-canvas,.presentation-mode.laser-active .field-canvas :global(*){cursor:none!important;}
-
- .video-exporting {pointer-events:none;}
- .video-exporting :global([aria-label="Cancel export"]) {pointer-events:auto;}
  :global(.animation-tutorial-active [data-tutorial="interaction-area"]), :global(.animation-tutorial-active [data-tutorial="interaction-area"] *),
  :global(.animation-tutorial-active .tool-column), :global(.animation-tutorial-active .tool-column *),
  :global(.animation-tutorial-active .animation-dock), :global(.animation-tutorial-active .animation-dock *),
@@ -9713,9 +9350,7 @@ const toggleSpotlight=()=>{spotlightEnabled=!spotlightEnabled;releaseLaserDrawin
  :global(.animation-tutorial-active .field-canvas [pointer-events="none"]:not([data-free-drawing-layer])), :global(.animation-tutorial-active .field-canvas [pointer-events="none"]:not([data-free-drawing-layer]) *) { pointer-events: none !important; }
  :global(.animation-tutorial-active [data-animation-path-picker] .easing-menu), :global(.animation-tutorial-active [data-drawing-animation-picker] .easing-menu) { position: static; }
  :global(.animation-tutorial-resize .dock-resize svg) { opacity: 1 !important; }
- .animation-preview:not(.view-only):not(.laser-active) .field-canvas :global(svg),
- .animation-preview:not(.view-only):not(.laser-active) .field-canvas :global(svg *) {cursor:not-allowed !important;}
- .animation-tool-disabled {opacity:.35;cursor:not-allowed !important;}
+
 
 	:global([data-tutorial='draw-workspace'].driver-active-element) {
 		position: relative;
@@ -9817,90 +9452,20 @@ const toggleSpotlight=()=>{spotlightEnabled=!spotlightEnabled;releaseLaserDrawin
 	.play-builder-interaction {
 		container-type: inline-size;
 	}
-	section {
-		--builder-action-scale: clamp(1, calc(100dvh / 1000px), 4);
-		--builder-tool-scale: clamp(1, calc(100dvh / 1600px), 2.5);
-	}
-	[data-tutorial='draw-workspace'] {
-		gap: calc(0.5rem * var(--builder-action-scale));
-		padding: calc(0.5rem * var(--builder-action-scale));
-	}
 
 	.field-canvas {
 		aspect-ratio: 1000 / 484;
 	}
- .view-only .tool-column { visibility: hidden; pointer-events: none; }
- .view-only [data-tutorial='history-actions'] { display: none; }
- .view-only [data-tutorial='file-actions'] { margin-left: 0; }
- .view-only .field-canvas,
- .view-only .field-canvas :global(*) { pointer-events: none !important; cursor: default !important; }
-	.high-contrast-mode {
-		border-color: #000;
-		filter: contrast(1.35) saturate(1.1);
-		box-shadow:
-			0 0 0 2px #fff,
-			0 0 0 4px #000;
-	}
+	.high-contrast-settings :global(button:focus-visible), .high-contrast-settings :global([tabindex]:focus-visible){outline:4px solid #facc15;outline-offset:2px;}
 	.high-contrast-settings {
 		border-color: #000;
 		background: #fff;
 		color: #000;
 		filter: contrast(1.3);
 	}
-	.high-contrast-mode :global(button:focus-visible),
-	.high-contrast-mode :global([tabindex]:focus-visible),
-	.high-contrast-settings :global(button:focus-visible),
-	.high-contrast-settings :global([tabindex]:focus-visible) {
-		outline: 4px solid #facc15;
-		outline-offset: 2px;
-	}
 	.scroll-modal > header {
 		top: -1px;
 		box-shadow: 0 -4px 0 #1c1917;
-	}
-	.tool-column {
-		--builder-tool-column-width: clamp(1.5rem, min(4.8cqw, calc((100dvh - 14rem) / 13)), 6rem);
-		container-type: inline-size;
-		width: var(--builder-tool-column-width);
-		margin-right: calc(var(--builder-tool-column-width) * (var(--builder-tool-scale) - 1));
-		transform: scale(var(--builder-tool-scale));
-		transform-origin: center left;
-	}
-	@container (max-width: 32px) {
-		.tool-column [data-builder-tool] svg,
-		.tool-column [data-builder-tool] img {
-			width: 1rem;
-			height: 1rem;
-		}
-		.tool-column [data-builder-tool] span {
-			font-size: 5px;
-		}
-	}
-	@container (max-width: 42px) {
-		.tool-column [data-builder-tool] {
-			gap: 0;
-		}
-		.tool-column [data-builder-tool] svg,
-		.tool-column [data-builder-tool] img {
-			width: 1.5rem;
-			height: 1.5rem;
-		}
-		.tool-column [data-builder-tool] span {
-			font-size: 7px;
-		}
-	}
-	@container (min-width: 56px) {
-		.tool-column [data-builder-tool] svg,
-		.tool-column [data-builder-tool]:not([data-tutorial-tool='laser']) img {
-			width: min(66.667cqw, 4rem) !important;
-			height: min(66.667cqw, 4rem) !important;
-		}
-		.tool-column [data-builder-tool] > span[aria-hidden='true'] {
-			font-size: min(38cqw, 2rem);
-		}
-		.tool-column [data-builder-tool] > span:not([aria-hidden='true']) {
-			font-size: min(18cqw, 0.9rem);
-		}
 	}
 	@container (max-width: 900px) {
 

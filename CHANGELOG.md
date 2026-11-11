@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.6.2 — 2026-11-11
+
+### Play Builder
+
+#### Changed
+
+- Connected the football editor to shared tool palettes, animation controls, and layout behavior while preserving its familiar appearance and saved-play format.
+
+#### Fixed
+
+- Tool buttons update immediately when preview eligibility or player labels change.
+- Preserved animated draft restoration, save-as-copy fallback, color blending, and the editing state after cancelling an export.
+
 ## v1.6.1 — 2026-11-11
 
 ### Play Builder

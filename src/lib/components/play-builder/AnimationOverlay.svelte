@@ -1,5 +1,5 @@
 <script context="module" lang="ts">
- import type { Motion as RememberedMotion } from '$lib/play-builder-animation';
+ import type { Motion as RememberedMotion } from '$lib/play-builder-animation-model';
  // Deliberately session-only: saved documents contain only the active motion.
  const routeMemory = new Map<string, { routes: Partial<Record<RememberedMotion['path'], RememberedMotion>>; end: number }>();
 </script>
@@ -10,26 +10,28 @@
  import ElementEditorModes from './ElementEditorModes.svelte';
  import DropdownChevron from './DropdownChevron.svelte';
 	import {
-		animationTargetChanged,
-		applyAnimationStep,
 		defaultMotion,
-		evaluateAnimation,
 		motionPoints,
 		relativePoint,
 		sameTarget,
 		stepTime,
-		type AnimationTarget,
-		type Motion,
-		type PlayAnimation
-	} from '$lib/play-builder-animation';
-	import ArrowArtwork from './ArrowArtwork.svelte';
-	import MarkerArtwork from './MarkerArtwork.svelte';
- import { playBuilderGuideColor, playBuilderGuideDash } from '$lib/play-builder-rendering';
+	} from '$lib/play-builder-animation-operations';
+ import type {AnimationTarget,Motion,PlayAnimation} from '$lib/play-builder-animation-model';
+ import type {createSceneAnimationEngine} from '$lib/play-builder-animation-engine';
 	import AnimationIcon from './AnimationIcon.svelte';
  import AnimationTiming from './AnimationTiming.svelte';
  import TransitionDuration from './TransitionDuration.svelte';
  import HoverTooltip from '../HoverTooltip.svelte';
-	import type { PlayBuilderScene, Point } from '$lib/play-builder-scene';
+	import type {BuilderScene as PlayBuilderScene,Point} from '$lib/play-builder-scene-model';
+ export let engine:ReturnType<typeof createSceneAnimationEngine>;
+ const applyAnimationStep=(...args:Parameters<typeof engine.applyAnimationStep>)=>engine.applyAnimationStep(...args);
+ const evaluateAnimation=(...args:Parameters<typeof engine.evaluateAnimation>)=>engine.evaluateAnimation(...args);
+ const animationTargetChanged=(...args:Parameters<typeof engine.animationTargetChanged>)=>engine.animationTargetChanged(...args);
+ export let surface:{width:number;height:number;guideTop:number;guideBottom:number;hitTop:number;hitBottom:number};
+ export let color:(color:string)=>string;
+ export let dash:(style:'solid'|'dashed'|'dotted')=>string|undefined;
+ export let pathOptions:(target:AnimationTarget,scene:PlayBuilderScene)=>[Motion['path'],string][];
+ export let jumpOptions:(target:AnimationTarget)=>[string,string][];
 	export let animation: PlayAnimation;
 	export let scene: PlayBuilderScene;
 	export let stepIndex: number;
@@ -293,19 +295,19 @@
 			>
 				{#if pose.type === 'marker'}
 					{@const before = previousScene.markers.find((m) => m.id === pose.id)!}
-                    <g pointer-events="none"><MarkerArtwork marker={before} /></g>
+                    <g pointer-events="none"><slot name="marker" marker={before}/></g>
 					<circle cx={before.x} cy={before.y} r="17" fill="transparent" pointer-events="all" clip-path="url(#animation-ghost-hit-clearance)" />
 				{:else if pose.type==='path'}
  {@const arrow=previousScene.paths.find(item=>item.id===pose.id)!}
- <ArrowArtwork {arrow}/>
+ <slot name="path" {arrow}/>
  {:else}
                     {@const guide = previousScene.guides.find((item) => item.id === pose.id)!}
-                    <line x1={pose.x} x2={pose.x} y1="54" y2="430" stroke={playBuilderGuideColor(guide.color)} stroke-width="5" stroke-dasharray={playBuilderGuideDash(guide.style)} stroke-linecap={guide.style === 'dotted' ? 'round' : 'square'} pointer-events="none" />
+                    <line x1={pose.x} x2={pose.x} y1={surface.guideTop} y2={surface.guideBottom} stroke={color(guide.color)} stroke-width="5" stroke-dasharray={dash(guide.style)} stroke-linecap={guide.style === 'dotted' ? 'round' : 'square'} pointer-events="none" />
 					<line
 						x1={pose.x}
 						x2={pose.x}
-						y1="50"
-						y2="434"
+						y1={surface.hitTop}
+						y2={surface.hitBottom}
 						stroke="transparent"
 						stroke-width="14"
 						pointer-events="stroke"
@@ -402,8 +404,8 @@
 			aria-label="Draw movement route"
 			x="0"
 			y="0"
-			width="1000"
-			height="484"
+			width={surface.width}
+			height={surface.height}
 			fill="transparent"
 			style="cursor:crosshair;touch-action:none"
 			on:pointerdown={routePoint}
@@ -430,7 +432,7 @@
 			>
 				{#if picker && canedit(picker.target)}<div class="mode-row"><ElementEditorModes active="animation" onchange={(mode,event)=>{if(mode==='element'&&picker){const target=picker.target;picker=null;onedit(target,event);}}}/></div>{/if}
                 <div class="path-types">
-						{#each (pickerRoute.start.type==='path'?(scene.paths.find(path=>path.id===pickerRoute.start.id)?.kind==='line'?[['straight','Morph'],['jump','Jump']]:[['draw','Draw'],['straight','Morph'],['jump','Jump']]):pickerRoute.start.type==='guide'?[['straight','Shift'],['jump','Jump']]:[['straight', 'Linear'], ['curve', 'Curved'], ['custom', 'Custom'], ['jump', 'Jump']]) as [value, label]}
+						{#each pathOptions(pickerRoute.start,scene) as [value, label]}
 							<HoverTooltip text={restrictedAdded&&value!=='jump'?'Not Available for Added Element':deleted&&value!=='jump'?'Not Available for Deleted Element':(label==='Linear'||label==='Curved')&&Math.hypot(pickerRoute.end.x-pickerRoute.start.x,pickerRoute.end.y-pickerRoute.start.y)<.001?'Move Element to Enable':value==='draw'?'Draw Along Arrow':value==='straight'?(pickerRoute.start.type==='path'?'Blend Arrow Shapes':pickerRoute.start.type==='guide'?'Slide the Line':'A Straight Line'):value==='curve'?'A Bending Line':value==='custom'?'Draw Your Route':'Change Position Instantly'} minWidthPx={0} wrapperClass="flex flex-1"><button style="width:100%" disabled={(deleted||restrictedAdded)&&value!=='jump'||(label==='Linear'||label==='Curved')&&Math.hypot(pickerRoute.end.x-pickerRoute.start.x,pickerRoute.end.y-pickerRoute.start.y)<.001} aria-pressed={activePath === value} class:active={activePath === value} on:click={() => choosePath(value as Motion['path'])}>{value === 'custom' && pickerRoute.motion.path === 'custom' ? 'Redraw' : label}</button></HoverTooltip>
 						{/each}
 					</div>
@@ -441,7 +443,7 @@
 					<div class="easing-select">
  <button class="easing-trigger" aria-label="Path easing" aria-haspopup="listbox" aria-expanded={easingOpen} on:click={() => easingOpen = !easingOpen}>{pickerRoute.motion.path==='jump'?({cut:'Hard Cut',fade:'Fade',shrink:'Shrink'}[pickerRoute.motion.jumpEffect??'fade']):{ linear: 'Steady', in: 'Ease In', out: 'Ease Out', 'in-out': 'Ease In/Out' }[pickerRoute.motion.easing]}<DropdownChevron open={easingOpen}/></button>
  {#if easingOpen}<div class="easing-menu" role="listbox" aria-label="Path easing">
- {#each (pickerRoute.motion.path==='jump'?(pickerRoute.start.type==='guide'?[['cut','Hard Cut'],['fade','Fade']]:[['cut','Hard Cut'],['fade','Fade'],['shrink','Shrink']]):[['linear', 'Steady'], ['in', 'Ease In'], ['out', 'Ease Out'], ['in-out', 'Ease In/Out']]) as [value, label]}
+ {#each (pickerRoute.motion.path==='jump'?jumpOptions(pickerRoute.start):[['linear','Steady'],['in','Ease In'],['out','Ease Out'],['in-out','Ease In/Out']]) as [value, label]}
  <button role="option" aria-selected={(pickerRoute.motion.path==='jump'?(pickerRoute.motion.jumpEffect??'fade'):pickerRoute.motion.easing) === value} on:click={() => { if (pickerRoute) onchange({ ...pickerRoute.motion, ...(pickerRoute.motion.path==='jump'?{jumpEffect:value as Motion['jumpEffect']}:{easing:value as Motion['easing']}) }); easingOpen = false; }}>{label}</button>
  {/each}</div>{/if}
  </div>
