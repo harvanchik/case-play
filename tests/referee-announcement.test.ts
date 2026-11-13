@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createFoul, downLabel, enforce, generatePlay, variantKey, variants, penaltyTitleCase, summarizePlay, foulOn, ballStatus, announcementSignals, showsFoulSpot, announcementSections, rulesBadge, announcement, playType } from '../src/lib/referee-announcement';
+import { auditPlay } from './helpers/referee-audit';
+import { announcementFouls, createFoul, downLabel, enforce, generatePlay, variantKey, variants, penaltyTitleCase, summarizePlay, foulOn, ballStatus, announcementSignals, showsFoulSpot, announcementSections, rulesBadge, announcement, playType, penaltyAvailable, foulDefinitions, penaltyGroups, foulSpot } from '../src/lib/referee-announcement';
 import type { Game, Result, Foul } from '../src/lib/referee-announcement-model';
 import { historyLimit, penalize, spot, targetFor } from '../src/lib/referee-announcement-model';
 import { isVariantKey, parseProgress, progressSnapshot, recentKeys } from '../src/lib/referee-announcement-progress';
@@ -27,10 +28,11 @@ test('30,000 component-built plays have legal phase dependencies, bounded field 
    if (['dpi', 'opi'].includes(f.id)) assert.equal(p.result.passCrossesLine, true);
    if (f.phase === 'Return') { assert.equal(p.result.changed, true); assert.equal(p.game.stage, 'Scrimmage'); }
    assert.equal(f.name, penaltyTitleCase(f.name));
-   if (f.timing === 'Dead ball') assert.ok(f.id === 'equipment' || ['Before snap', 'During down', 'After play'].includes(f.phase));
+   if (f.timing === 'Dead ball') assert.ok(['Before snap', 'During down', 'After play'].includes(f.phase));
    if (f.id === 'grounding') { assert.equal(p.result.id, 'grounding'); assert.ok(f.spot < p.game.start); }
    if (f.special === 'psk') { assert.equal(p.action, 'Punt'); assert.equal(p.result.owner, 'B'); assert.ok(p.result.kickEnd > p.game.start); }
   }
+  assert.ok(!(p.fouls.some(f => f.id === 'dpi') && p.fouls.some(f => f.id === 'opi')), JSON.stringify(p));
   if (p.result.intrinsic) assert.ok(p.fouls.some(f => f.id === p.result.intrinsic));
   if (p.action === 'Before snap') { assert.equal(p.result.id, 'no-snap'); assert.ok(p.fouls.every(f => f.timing === 'Dead ball')); }
   assert.equal(p.game.length, variant === 'Unified' ? 40 : 80);
@@ -101,7 +103,7 @@ test('history retains only the most recent 1,000 keys, including imports and cor
  assert.equal(progressSnapshot(keys).seen.length, 1000); assert.equal(recentKeys([...keys, keys[300]]).at(-1), keys[300]);
  assert.throws(() => parseProgress({ seen: ['bad'] }), /Invalid/); assert.throws(() => parseProgress({ version: 2, seen: [] }), /previous/);
  assert.throws(() => parseProgress(null), /history/);
- assert.equal(downLabel(baseGame({ stage: 'Try', tryPoints: 3 })), 'Try');
+ assert.equal(downLabel(baseGame({ stage: 'Try', tryPoints: 3 })), 'Try for 3');
 });
 
 test('penalty titles retain minor words and summaries display action/outcome facts once', () => {
@@ -151,6 +153,8 @@ test('single-foul drills are accepted and only DQs identify players', () => {
 
 test('simple downs, consistent team roles, and four-person calling-official coverage', () => {
  assert.equal(downLabel(baseGame({ down: 4 })), '4th Down');
+ assert.equal(downLabel(baseGame({ down: 4 }), 'Punt'), '4th Down (Punt)');
+ assert.equal(downLabel(baseGame({ down: 3 }), 'Punt'), '3rd Down');
  assert.equal(downLabel(baseGame({ stage: 'Onside conversion' })), 'Onside Conversion');
  const random = rng(987); const stages = new Set<string>();
  for (let i = 0; i < 3000; i++) {
@@ -163,7 +167,7 @@ test('simple downs, consistent team roles, and four-person calling-official cove
    if (['roughing', 'grounding', 'illegal-reception', 'delay'].includes(f.id)) assert.equal(f.callingOfficial, 'Referee');
   }
  }
- for (const name of ['1st Down', '2nd Down', '3rd Down', '4th Down', 'Try', 'Onside Conversion']) assert.ok(stages.has(name));
+ for (const name of ['1st Down', '2nd Down', '3rd Down', '4th Down', 'Try for 1', 'Try for 2', 'Try for 3', 'Onside Conversion']) assert.ok(stages.has(name));
 });
 
 test('same-team live penalties compare real enforcement, automatic firsts and loss of down', () => {
@@ -249,15 +253,15 @@ test('Unified has no punts, no run-zone carries or returns, and uses LOS enforce
  }
 });
 
-test('announcement sorts declined/offset live fouls first, omits declined yardage and finishes with downs', () => {
+test('announcement orders offense then defense chronologically, followed by dead fouls', () => {
  const game = baseGame(); const result = baseResult();
  const accepted = foul('motion', 'A', 'At the snap', 25, game, result);
  const declined = foul('holding', 'A', 'Running play', 30, game, result); declined.status = 'Declined';
  const after = foul('late-contact', 'B', 'After play', 32, game, result);
  const during = foul('illegal-equipment', 'A', 'During down', 30, game, result);
  const fouls = [accepted, after, declined, during]; const p = { key: '', game, result, action: 'Pass' as const, fouls, enforcement: enforce(game, result, fouls) };
- const text = announcement(p); assert.match(text[1], /^Holding.*Declined/); assert.ok(!text[1].includes('Yards'));
- assert.match(text[2], /That Penalty Is Accepted/);
+ const text = announcement(p); assert.match(text[1], /^Illegal Motion.*Accepted/);
+ assert.match(text[2], /^Holding.*Declined/); assert.ok(!text[2].includes('Yards'));
  assert.match(text[3], /^During the Down, Dead Ball/); assert.match(text[4], /^After the Play/);
  assert.match(text.at(-1)!, /Down/); assert.ok(!text.at(-1)!.includes('Chosen'));
  for (let i = 0; i < 100; i++) { const punt = generatePlay({ action: 'Punt' }, new Set(), rng(i + 1))!; const s = summarizePlay(punt); assert.ok(!/[AB]’s/.test(s.title + s.details.join(' '))); }
@@ -348,10 +352,10 @@ test('announcement sections label results, prefix, fouls, down and clock with re
  const f = foul('fighting', 'B', 'After play', 80, game, result); f.number = 35;
  const p = { key: '', game, result, action: 'Pass' as const, fouls: [f], enforcement: enforce(game, result, [f]) };
  const sections = announcementSections(p); assert.deepEqual(sections.map(s => s.label), ['Result', 'When', 'Foul', 'Down', 'Clock']);
- assert.equal(sections[0].text, 'The Result of the Play Is a Touchdown.');
+ assert.equal(sections[0].text, `The Result of the Play Is a Touchdown. The Offense Elects to Go for ${game.tryPoints}.`);
  assert.match(sections[2].text, /#35 Is Disqualified/); assert.doesNotMatch(sections[2].text, /The Player/);
  const scoringFoul = foul('holding', 'A', 'Running play', 76, game, result);
- assert.equal(announcementSections({ ...p, fouls: [scoringFoul], enforcement: enforce(game, result, [scoringFoul]) })[0].label, 'Foul');
+ assert.equal(announcementSections({ ...p, fouls: [scoringFoul], enforcement: enforce(game, result, [scoringFoul]) })[0].label, 'When');
  scoringFoul.status = 'Declined';
  assert.equal(announcementSections({ ...p, fouls: [scoringFoul], enforcement: enforce(game, result, [scoringFoul]) })[0].label, 'Result');
  const ordinary = baseResult({ id: 'incomplete', complete: false, end: 25 }); const motion = foul('motion', 'A', 'At the snap', 25, game, ordinary);
@@ -431,13 +435,13 @@ test('Unified audit covers illegal actions, dead interceptions and handoff rush 
 });
 
 
-test('treated-dead equipment, mandatory conduct and linked interference reports stay consistent', () => {
+test('equipment timing, mandatory conduct and linked interference reports stay consistent', () => {
  const random = rng(198); let linked = 0, stacked = 0;
  for (let i = 0; i < 12000; i++) {
   const p = generatePlay({ fouls: i % 2 ? 'Two' : 'Three' }, new Set(), random)!;
   for (const f of p.fouls) {
    assert.doesNotMatch(f.name, /Additional/);
-   if (f.id === 'equipment') { assert.equal(f.timing, 'Dead ball'); assert.ok(f.signals.includes(7)); }
+   if (f.id === 'equipment') { assert.equal(f.timing === 'Dead ball', ['Before snap', 'During down', 'After play'].includes(f.phase)); assert.equal(f.signals.includes(7), f.timing === 'Dead ball'); }
    if (['unsportsmanlike', 'false-start'].includes(f.id)) assert.notEqual(f.status, 'Declined');
    if (f.linkedTo) {
     linked++;
@@ -469,7 +473,7 @@ test('offsets and cancelled dead yardage have separate Outcome rows after the fo
   const outcome = sections.findIndex(s => s.label === 'Outcome');
   assert.equal(sections[outcome].text, count === 2 ? 'Both Fouls Offset.' : 'All Fouls Offset.');
   assert.match(sections[outcome - 1].label, /Foul/); assert.equal(sections[outcome + 1].label, 'Down');
-  assert.ok(sections.filter(s => s.label.startsWith('Foul')).every(s => !/Offset|Cancelled/.test(s.text)));
+  assert.ok(sections.filter(s => s.label.startsWith('Foul')).every(s => !/Offset|Cancelled|Yard Penalty|Half the Distance/.test(s.text)));
  }
  const fs = [foul('unsportsmanlike', 'A', 'After play', 32, game, result), foul('unsportsmanlike', 'B', 'After play', 32, game, result)];
  const sections = announcementSections(make(fs));
@@ -527,7 +531,7 @@ test('When rows appear only at consecutive timing transitions in announcement or
  assert.deepEqual(split.filter(s => s.label === 'When').map(s => s.text), ['Before the Change of Possession', 'After the Change of Possession']);
  assert.equal(split[split.findIndex(s => s.text === 'After the Change of Possession') + 1].label, 'Foul 3');
  const transitions = announcementSections(make(['Running play', 'Return', 'Running play', 'Return']));
- assert.equal(transitions.filter(s => s.label === 'When').length, 4);
+ assert.equal(transitions.filter(s => s.label === 'When').length, 2);
  const dead = announcementSections(make(['During down', 'During down', 'After play', 'After play']));
  assert.deepEqual(dead.filter(s => s.label === 'When').map(s => s.text), ['During the Down, Dead Ball', 'After the Play']);
 });
@@ -556,5 +560,506 @@ test('Tries and onside conversions never generate interceptions or in-play posse
    assert.doesNotMatch(summarizePlay(p).title, /Interception|Touchback|B Possession/);
    assert.doesNotMatch(announcement(p).join(' '), /Change of Possession|Possession Changes/i);
   }
+ }
+});
+
+
+test('acceptance precedes yardage after declines and personal foul is reserved for dead titles', () => {
+ for (const start of [5, 25]) {
+  const game = baseGame({ start }); const result = baseResult({ end: start + 2 });
+  const fs = [foul('holding', 'A', 'Running play', start, game, result), foul('contact', 'A', 'Running play', start, game, result), foul('fighting', 'A', 'After play', start + 2, game, result)];
+  fs[0].status = 'Declined';
+  const play = { key: '', game, result, action: 'Pass' as const, fouls: fs, enforcement: enforce(game, result, fs) };
+  const lines = announcementSections(play).filter(s => s.label.startsWith('Foul')).map(s => s.text);
+  assert.match(lines[0], /That Penalty Is Declined/); assert.doesNotMatch(lines[0], /Yard Penalty/);
+  assert.match(lines[1], /^Illegal Contact, Offense, That Penalty Is Accepted\. (Half the Distance to the Goal|10-Yard Penalty)\./);
+  assert.match(lines[2], /^Personal Foul · Fighting,.*That Penalty Is Accepted\. /);
+  assert.equal(fs[1].name, 'Illegal Contact');
+ }
+});
+
+
+test('final signals follow all foul reports and unsuccessful attempts end with no score', () => {
+ const game = baseGame({ stage: 'Onside conversion', start: 60, target: 80, down: 1 });
+ const result = baseResult({ id: 'illegal-kick', end: 58, catchSpot: 58, complete: false });
+ const fs = [foul('illegal-kick', 'A', 'Running play', 58, game, result), foul('illegal-equipment', 'A', 'After play', 58, game, result)];
+ const p = { key: '', game, result, action: 'Onside conversion' as const, fouls: fs, enforcement: enforce(game, result, fs) };
+ assert.deepEqual(announcementSignals(p), [31, 7, 27, 9, 10]);
+ const ordinary = baseGame(); const ordinaryResult = baseResult();
+ const rough = foul('roughing', 'B', 'Pass in flight', 23, ordinary, ordinaryResult);
+ const dead = foul('late-contact', 'A', 'After play', 32, ordinary, ordinaryResult);
+ const fouls = [rough, dead];
+ assert.deepEqual(announcementSignals({ ...p, game: ordinary, result: ordinaryResult, action: 'Pass', fouls, enforcement: enforce(ordinary, ordinaryResult, fouls) }), [34, 7, 38, 8]);
+});
+
+test('offsetting foul signals finish the group with one declination and omit down consequences', () => {
+ const game = baseGame(); const result = baseResult();
+ const fouls = [foul('motion', 'A', 'At the snap', 25, game, result), foul('roughing', 'B', 'Pass in flight', 23, game, result)];
+ const p = { key: '', game, result, action: 'Pass' as const, fouls, enforcement: enforce(game, result, fouls) };
+ assert.deepEqual(announcementSignals(p), [20, 34, 10]);
+});
+
+
+test('foul signals match the NIRSA penalty summary on pages 91–93', () => {
+ const game = baseGame(); const result = baseResult();
+ const expected: Record<string, number[]> = {
+  delay: [7, 21], encroachment: [7, 18], 'false-start': [7, 19], 'illegal-snap': [7, 19], disconcerting: [7, 23],
+  substitution: [22], formation: [19], motion: [20], shift: [20], advancement: [19],
+  'illegal-backward': [35, 9], 'illegal-forward': [35, 9], grounding: [36, 9], 'illegal-reception': [19, 9], help: [44],
+  'illegal-equipment': [7, 27], 'punt-procedure': [19], kci: [33], 'repeated-encroachment': [7, 18], opi: [33], dpi: [33],
+  unsportsmanlike: [7, 27], strip: [38], hurdle: [38], 'late-contact': [7, 38], contact: [38], roughing: [34, 8],
+  interlock: [38, 44], 'flag-removal': [38], 'flag-guard': [24], holding: [42], 'psk-holding': [42],
+  'illegal-bat': [31], 'illegal-kick': [31], participation: [28], tamper: [38, 9, 47],
+  'official-contact': [7, 27, 47], tackle: [38, 47], fighting: [7, 38, 47], equipment: [7, 23]
+ };
+ for (const [id, signals] of Object.entries(expected)) {
+  const phase = signals[0] === 7 ? 'After play' : 'Running play';
+  assert.deepEqual(foul(id, id === 'roughing' ? 'B' : 'A', phase, 25, game, result).signals, signals, id);
+ }
+});
+
+
+test('completed attempts announce their result before fouls and finish with first down', () => {
+ for (const stage of ['Try', 'Onside conversion'] as const) for (const good of [false, true]) {
+  const game = baseGame({ stage, down: 1, start: 70, target: 80 });
+  const result = baseResult({ id: good ? 'touchdown' : 'incomplete', end: good ? 80 : 70, complete: good, score: good ? 'A' : null });
+  const fouls = [foul('fighting', 'B', 'After play', result.end, game, result)];
+  const p = { key: '', game, result, action: stage, fouls, enforcement: enforce(game, result, fouls) };
+  const sections = announcementSections(p);
+  assert.equal(sections[0].label, 'Result'); assert.match(sections[0].text, good ? /Is Good/ : /Is No Good/);
+  assert.equal(sections.find(s => s.label === 'Down')?.text, 'First Down.');
+ }
+});
+
+test('turnovers and first downs omit team letters and retain punt roles', () => {
+ const game = baseGame({ down: 4 });
+ for (const [action, changed, expected] of [['Pass', false, 'Turnover on Downs.'], ['Pass', true, 'First Down.'], ['Punt', true, 'First Down, Receiving Team.']] as const) {
+  const result = baseResult({ id: changed ? 'interception' : 'incomplete', complete: false, end: 30, owner: changed ? 'B' : 'A', changed, newSeries: changed });
+  const fouls: Foul[] = [];
+  const sections = announcementSections({ key: '', game, result, action, fouls, enforcement: enforce(game, result, fouls) });
+  assert.equal(sections.find(s => s.label === 'Down')?.text, expected);
+ }
+});
+
+test('Traditional gains survive spot enforcement while Unified uses LOS and loss of down', () => {
+ const game = baseGame({ down: 3, start: 6, target: 20 }); const result = baseResult({ id: 'touchdown', end: 80, catchSpot: 11, score: 'A' });
+ const f = foul('interlock', 'A', 'Running play', 72, game, result);
+ const e = enforce(game, result, [f]); assert.equal(e.spot, 62); assert.equal(e.down, 1); assert.equal(f.lossOfDown, false);
+ const unified = baseGame({ variant: 'Unified', length: 40, down: 3, start: 6, target: 20 });
+ const ur = baseResult({ id: 'touchdown', end: 40, catchSpot: 11, score: 'A' });
+ const uf = foul('interlock', 'A', 'Running play', 32, unified, ur);
+ const ue = enforce(unified, ur, [uf]); assert.equal(ue.spot, 3); assert.equal(ue.down, 4); assert.equal(uf.lossOfDown, true);
+});
+
+test('a new Unified series sets its line to gain after succeeding-spot penalties', () => {
+ const game = baseGame({ variant: 'Unified', length: 40, start: 14, target: 20, down: 1 }); const result = baseResult({ end: 13 });
+ const fouls = [foul('shift', 'A', 'At the snap', 14, game, result), foul('illegal-equipment', 'B', 'During down', 13, game, result), foul('unsportsmanlike', 'B', 'After play', 13, game, result)];
+ const e = enforce(game, result, fouls); assert.equal(e.spot, 29); assert.equal(e.down, 1); assert.equal(e.target, 40);
+});
+
+test('100 reproducible drills satisfy audited geometry, foul consequences and announcement invariants', () => {
+ const random = rng(20261112);
+ for (let i = 0; i < 100; i++) {
+  const variant = variants[i % 3]; let action = (['Pass', 'Run', 'Try', 'Punt', 'Onside conversion'] as const)[Math.floor(i / 3) % 5];
+  if (variant === 'Unified' && ['Punt', 'Onside conversion'].includes(action)) action = 'Pass';
+  const p = generatePlay({ variant, action, fouls: (['One', 'Two', 'Three', 'Four'] as const)[i % 4] }, new Set(), random)!;
+  assert.ok(p, 'drill ' + (i + 1));
+  if (p.result.complete && !p.result.changed) assert.ok(p.result.catchSpot <= p.result.end, 'catch beyond dead ball: ' + (i + 1));
+  assert.ok(p.enforcement.down >= 1 && p.enforcement.down <= 4);
+  if (!p.enforcement.score && !p.enforcement.safety && p.enforcement.owner === 'A') assert.ok(p.enforcement.target > p.enforcement.spot);
+  for (const f of p.fouls) {
+   if (variant === 'Unified' && f.phase === 'At the snap') { assert.equal(f.lossOfDown, false); assert.equal(f.automaticFirst, false); }
+   if (f.status !== 'Accepted') assert.equal(f.effectiveYards, 0);
+   if (variant !== 'Unified' && p.game.stage !== 'Onside conversion' && ['holding', 'interlock', 'contact'].includes(f.id)) assert.equal(f.lossOfDown, false);
+  }
+  const sections = announcementSections(p); assert.ok(!announcement(p).join(' ').includes('First Down, Defense'));
+  if (p.game.stage === 'Try' && p.enforcement.owner === 'B') { assert.equal(sections[0].label, 'Result'); assert.match(sections.find(s => s.label === 'Down')!.text, /First Down/); }
+ }
+});
+
+
+test('clean hands handles three and four live fouls and selects the best receiving-team penalty', () => {
+ for (const count of [3, 4]) {
+  const game = baseGame(); const result = baseResult({ id: 'interception', changed: true, owner: 'B', end: 30, catchSpot: 55, newSeries: true });
+  const fouls = [foul('holding', 'A', 'Return', 40, game, result), foul('help', 'B', 'Return', 40, game, result), foul('flag-guard', 'B', 'Return', 45, game, result)];
+  if (count === 4) fouls.push(foul('contact', 'A', 'Return', 40, game, result));
+  const e = enforce(game, result, fouls); assert.equal(e.owner, 'B'); assert.equal(e.spot, 55); assert.equal(e.down, 1);
+  assert.equal(fouls[2].status, 'Accepted'); assert.ok(fouls.filter(f => f !== fouls[2]).every(f => f.status === 'Declined'));
+ }
+ const game = baseGame(); const result = baseResult({ id: 'interception', changed: true, owner: 'B', end: 66, catchSpot: 80 });
+ const fouls = [foul('flag-guard', 'B', 'Return', 80, game, result), foul('holding', 'A', 'Return', 70, game, result)];
+ const e = enforce(game, result, fouls); assert.equal(e.owner, 'A'); assert.ok(fouls.every(f => f.status === 'Offset'));
+});
+
+test('kicking-team snap fouls can enforce at the succeeding spot without returning possession to K', () => {
+ const game = baseGame({ down: 4 }); const result = baseResult({ id: 'punt-return', owner: 'B', changed: true, newSeries: true, complete: false, end: 50, catchSpot: 60, kickEnd: 60 });
+ for (const id of ['motion', 'shift', 'formation', 'participation']) {
+  const f = foul(id, 'A', 'At the snap', 25, game, result); const e = enforce(game, result, [f]);
+  assert.equal(e.owner, 'B'); assert.equal(e.spot, 50 - f.yards); assert.equal(e.down, 1);
+ }
+});
+
+test('missing equipment at the snap is live and nullifies a successful Try when accepted', () => {
+ const game = baseGame({ stage: 'Try', down: 1, start: 70, target: 80 }); const result = baseResult({ id: 'touchdown', end: 80, score: 'A' });
+ const f = foul('equipment', 'A', 'At the snap', 70, game, result); assert.equal(f.timing, 'Live ball'); assert.deepEqual(f.signals, [23]);
+ const e = enforce(game, result, [f]); assert.equal(e.score, null); assert.equal(e.owner, 'A'); assert.equal(e.spot, 65);
+ const dead = foul('equipment', 'A', 'After play', 80, game, result); assert.deepEqual(dead.signals, [7, 23]);
+});
+
+test('Unified treated-dead conduct changes yardage without adding down consequences', () => {
+ const game = baseGame({ variant: 'Unified', length: 40, stage: 'Try', start: 34, target: 40, down: 1 }); const result = baseResult({ id: 'incomplete', end: 34, complete: false });
+ const fouls = [foul('motion', 'A', 'At the snap', 34, game, result), foul('roughing', 'B', 'Pass in flight', 32, game, result), foul('illegal-equipment', 'A', 'During down', 34, game, result)];
+ const e = enforce(game, result, fouls); assert.equal(e.down, 1); assert.equal(e.owner, 'A'); assert.equal(e.spot, 24);
+ assert.equal(fouls[2].lossOfDown, false); assert.equal(fouls[2].automaticFirst, false);
+ assert.doesNotMatch(announcement({ key: '', game, result, action: 'Try', fouls, enforcement: e }).join(' '), /Loss of Down/);
+});
+
+test('200 additional seeded drills obey expanded physics and enforcement checks', () => {
+ const random = rng(20261113); let blocked = 0, clean = 0;
+ for (let i = 0; i < 200; i++) {
+  const variant = variants[i % 3]; let action = (['Pass', 'Run', 'Try', 'Punt', 'Onside conversion'] as const)[Math.floor(i / 3) % 5];
+  if (variant === 'Unified' && ['Punt', 'Onside conversion'].includes(action)) action = 'Pass';
+  const p = generatePlay({ variant, action, fouls: (['One', 'Two', 'Three', 'Four'] as const)[i % 4] }, new Set(), random)!;
+  const { game: g, result: r, enforcement: e } = p;
+  if (r.id === 'punt-blocked') { blocked++; assert.equal(r.catchSpot, r.end); assert.equal(r.kickEnd, r.catchSpot); assert.ok(r.catchSpot < g.start); }
+  if (r.complete && !r.changed) assert.ok(r.catchSpot <= r.end);
+  for (const event of r.events) if (/^(Deflagged at|Out at) /.test(event)) assert.ok(event.endsWith(spot(r.end, 'A', 'B', g.length)), event);
+  assert.ok(e.spot >= 0 && e.spot <= g.length); assert.ok(e.down >= 1 && e.down <= 4);
+  if (!e.score && !e.safety) assert.ok(e.owner === 'A' ? e.target > e.spot : e.target < e.spot);
+  if (r.intrinsic) assert.ok(p.fouls.some(f => f.id === r.intrinsic));
+  for (const f of p.fouls) {
+   if (g.variant === 'Unified' && f.timing === 'Dead ball') { assert.equal(f.lossOfDown, false); assert.equal(f.automaticFirst, false); }
+   if (g.variant === 'Unified') assert.ok(!(f.id === 'tamper' && f.team === 'B'));
+   if (f.id === 'equipment' && f.phase === 'At the snap') assert.equal(f.timing, 'Live ball');
+   if (action === 'Punt' && r.owner === 'B' && !r.score && f.timing === 'Live ball' && f.team === 'A' && f.phase !== 'Return' && f.id !== 'kci') assert.equal(f.special, 'kick-option');
+  }
+  const live = p.fouls.filter(f => f.timing === 'Live ball');
+  if (g.stage === 'Scrimmage' && r.changed && live.length > 2 && live.some(f => f.team === 'A') && live.some(f => f.team === 'B') && live.filter(f => f.team === 'B').every(f => f.phase === 'Return' || f.special === 'psk')) { clean++; if (live.every(f => f.status === 'Offset')) { assert.equal(e.owner, 'A'); assert.ok(live.some(f => f.team === 'B' && f.base === g.length && f.possessionAtFoul === 'B')); } else { assert.equal(e.owner, 'B'); assert.ok(live.filter(f => f.team === 'A').every(f => f.status === 'Declined')); } }
+ }
+ assert.ok(clean > 0);
+ const puntRandom = rng(3917);
+ for (let i = 0; i < 1000 && blocked === 0; i++) {
+  const p = generatePlay({ action: 'Punt', fouls: 'One' }, new Set(), puntRandom)!;
+  if (p.result.id === 'punt-blocked') { blocked++; assert.equal(p.result.catchSpot, p.result.end); assert.equal(p.result.kickEnd, p.result.end); assert.ok(p.result.catchSpot < p.game.start); }
+ }
+ assert.ok(blocked > 0);
+});
+
+
+test('Unified dead penalties crossing midfield award a new series after a consumed down', () => {
+ const game = baseGame({ variant: 'Unified', length: 40, down: 1, start: 18, target: 20 });
+ const result = baseResult({ id: 'unified-short-catch', end: 17, catchSpot: 17, passCrossesLine: false });
+ const fouls = [foul('unified-reception', 'A', 'Running play', 17, game, result), foul('late-contact', 'B', 'After play', 17, game, result), foul('illegal-equipment', 'B', 'During down', 17, game, result)];
+ const e = enforce(game, result, fouls); assert.equal(e.spot, 28); assert.equal(e.down, 1); assert.equal(e.target, 40);
+});
+
+test('overtime touchdowns announce the score and next Try with the opening score signal', () => {
+ const game = baseGame({ stage: 'Overtime', start: 70, target: 80 }); const result = baseResult({ id: 'touchdown', end: 80, score: 'A' });
+ const fouls = [foul('unsportsmanlike', 'B', 'After play', 80, game, result)];
+ const p = { key: '', game, result, action: 'Pass' as const, fouls, enforcement: enforce(game, result, fouls) };
+ assert.equal(announcementSections(p)[0].text, `The Result of the Play Is a Touchdown. The Offense Elects to Go for ${game.tryPoints}.`);
+ assert.match(announcementSections(p).find(s => s.label === 'Down')!.text, /Try for 1/); assert.equal(announcementSignals(p)[0], 5);
+});
+
+test('a nullified Co-Rec possession change opens a closed down after a positive prior run', () => {
+ const game = baseGame({ variant: 'Co-Rec', coStatus: 'Closed' });
+ const result = baseResult({ id: 'airborne-fumble', complete: false, changed: true, owner: 'B', catchSpot: 50, end: 35 });
+ const fouls = [foul('contact', 'B', 'Running play', 30, game, result), foul('holding', 'A', 'Return', 40, game, result)];
+ const e = enforce(game, result, fouls); assert.equal(e.owner, 'A'); assert.equal(e.coStatus, 'Open'); assert.ok(fouls.every(f => f.status === 'Offset'));
+});
+
+test('goal-line safety enforcement omits impossible half-distance wording and signals the safety', () => {
+ const game = baseGame({ start: 4, down: 2 }); const result = baseResult({ id: 'grounding', end: 0, catchSpot: 0, complete: false });
+ const fouls = [foul('grounding', 'A', 'Running play', 0, game, result)];
+ const p = { key: '', game, result, action: 'Pass' as const, fouls, enforcement: enforce(game, result, fouls) };
+ assert.equal(p.enforcement.safety, 'B'); assert.doesNotMatch(announcement(p).join(' '), /Half the Distance/);
+ assert.deepEqual(announcementSignals(p), [36, 9, 6, 8]);
+});
+
+test('result and earned-first-down signals follow announcement sections and clock includes 2:00', () => {
+ const game = baseGame({ seconds: 120, clock: '2:00' }); const result = baseResult({ end: 45 });
+ const fouls = [foul('unsportsmanlike', 'A', 'After play', 45, game, result)];
+ const p = { key: '', game, result, action: 'Pass' as const, fouls, enforcement: enforce(game, result, fouls) };
+ assert.deepEqual(announcementSignals(p), [7, 27, 8]); assert.ok(announcementSections(p).some(s => s.label === 'Clock'));
+ for (const good of [true, false]) {
+  const g = baseGame({ stage: 'Try', start: 70, target: 80, down: 1 }); const r = baseResult({ id: good ? 'touchdown' : 'incomplete', end: good ? 80 : 70, score: good ? 'A' : null, complete: good });
+  const fs = [foul('fighting', 'B', 'After play', r.end, g, r)];
+  const play = { key: '', game: g, result: r, action: 'Try' as const, fouls: fs, enforcement: enforce(g, r, fs) };
+  if (good) assert.equal(announcementSignals(play)[0], 5); else assert.equal(announcementSignals(play).at(-1), 10);
+ }
+});
+
+
+test('combined rules, down, clock, play and penalty filters strictly confine generated drills', () => {
+ const random = rng(2026111201); const divisions = new Set<string>();
+ for (let i = 0; i < 300; i++) {
+  const p = generatePlay({ variant: "Men's/Women's", down: 3, action: 'Run', fouls: 'Four', clock: '2-Minute Mechanics', penalties: ['holding', 'contact'] }, new Set(), random)!;
+  assert.ok(p); assert.equal(p.game.variant, 'Traditional'); divisions.add(p.game.division!);
+  assert.equal(p.game.down, 3); assert.equal(p.action, 'Run'); assert.equal(p.fouls.length, 4); assert.ok(p.game.seconds < 120);
+  assert.ok(p.fouls.every(f => ['holding', 'contact'].includes(f.id))); assert.ok(!p.game.coStatus);
+ }
+ assert.equal(divisions.size, 2);
+ for (let i = 0; i < 50; i++) {
+  const p = generatePlay({ variant: 'Unified', action: 'Run', down: 4, fouls: 'Four', penalties: ['holding'] }, new Set(), random)!;
+  assert.ok(p); assert.ok(p.fouls.every(f => f.id === 'holding')); assert.equal(p.fouls.length, 4); assert.equal(p.game.down, 4);
+ }
+});
+
+test('penalty selection never injects unselected intrinsic or disqualification penalties', () => {
+ const random = rng(67123);
+ for (const id of ['grounding', 'false-start', 'fighting', 'kci', 'psk-holding', 'illegal-reception', 'unified-reception']) {
+  const variant = id === 'unified-reception' ? 'Unified' : id === 'illegal-reception' ? 'Co-Rec' : 'Traditional';
+  const p = generatePlay({ variant, penalties: [id], fouls: 'One' }, new Set(), random)!;
+  assert.ok(p, id); assert.deepEqual(p.fouls.map(f => f.id), [id]);
+ }
+ assert.equal(generatePlay({ variant: 'Unified', penalties: ['psk-holding'] }), null);
+ assert.equal(generatePlay({ penalties: ['false-start'], fouls: 'Four' }), null);
+ assert.equal(generatePlay({ penalties: ['false-start'], action: 'Pass' }), null);
+ assert.equal(generatePlay({ action: 'Try', down: 3 }), null);
+ assert.equal(generatePlay({ penalties: ['unknown'] }), null);
+});
+
+test('Unified penalty eligibility excludes punt and Co-Rec-only penalties', () => {
+ for (const id of ['psk-holding', 'kci', 'punt-procedure', 'illegal-reception']) assert.equal(penaltyAvailable(id, 'Unified'), false);
+ for (const id of ['holding', 'contact', 'unified-rush', 'unified-reception', 'diving', 'grounding']) assert.equal(penaltyAvailable(id, 'Unified'), true);
+ assert.equal(penaltyAvailable('unified-rush', "Men's/Women's"), false);
+ assert.equal(penaltyAvailable('illegal-reception', "Men's/Women's"), false);
+ for (const f of foulDefinitions) assert.equal(penaltyAvailable(f.id, 'Random'), true);
+});
+
+test('accepted loss-of-down turnover uses the requested wording with no team letters', () => {
+ const game = baseGame({ variant: 'Unified', length: 40, start: 10, target: 20, down: 4 });
+ const result = baseResult({ id: 'incomplete', complete: false, end: 10 });
+ const fouls = [foul('holding', 'B', 'Pass in flight', 13, game, result), foul('opi', 'A', 'Pass in flight', 13, game, result)];
+ fouls[0].status = 'Declined';
+ const p = { key: '', game, result, action: 'Pass' as const, fouls, enforcement: enforce(game, result, fouls) };
+ assert.equal(announcementSections(p).find(s => s.label === 'Down')?.text, 'Loss of Down, Resulting in a Turnover on Downs.');
+ assert.doesNotMatch(announcement(p).join(' '), /Team [AB]\b/);
+});
+
+
+test('every enabled penalty option produces only that penalty under compatible rules', () => {
+ const random = rng(88812026);
+ for (const variant of variants) for (const definition of foulDefinitions.filter(f => penaltyAvailable(f.id, variant))) {
+  const p = generatePlay({ variant, penalties: [definition.id], fouls: 'One' }, new Set(), random);
+  assert.ok(p, variant + ': ' + definition.id);
+  assert.deepEqual(p.fouls.map(f => f.id), [definition.id]);
+  assert.deepEqual(auditPlay(p, 1), [], variant + ': ' + definition.id);
+  assert.doesNotMatch(announcement(p).join(' '), /Team [AB]\b/);
+ }
+});
+
+
+test('attempts in the down filter honor run/pass and pre-snap play choices', () => {
+ const random = rng(551180);
+ for (const variant of variants) for (const action of ['Pass', 'Run', 'Before snap'] as const) {
+  const p = generatePlay({ variant, down: 'Try', action, fouls: 'One' }, new Set(), random)!;
+  assert.ok(p); assert.equal(p.game.stage, 'Try'); assert.equal(p.action, action); assert.equal(p.game.down, 1);
+  if (action === 'Before snap') { assert.equal(p.result.id, 'no-snap'); assert.equal(p.enforcement.owner, 'A'); assert.match(announcement(p).join(' '), /Replay Try for/); }
+ }
+ const onside = generatePlay({ down: 'Onside conversion', action: 'Run', fouls: 'One' }, new Set(), random)!;
+ assert.equal(onside.game.stage, 'Onside conversion'); assert.equal(onside.action, 'Run');
+ assert.equal(generatePlay({ variant: 'Unified', down: 'Onside conversion' }), null);
+ assert.equal(generatePlay({ down: 'Try', action: 'Punt' }), null);
+});
+
+test('simultaneous snap practice contains only snap-time fouls and respects selected penalties', () => {
+ const random = rng(711200);
+ for (const variant of variants) for (let i = 0; i < 100; i++) {
+  const p = generatePlay({ variant, action: 'Simultaneous w/ Snap', down: 3, fouls: 'One', penalties: ['motion'] }, new Set(), random)!;
+  assert.ok(p); assert.equal(p.game.down, 3); assert.equal(p.fouls.length, 1); assert.equal(p.fouls[0].phase, 'At the snap'); assert.equal(p.fouls[0].id, 'motion');
+  assert.deepEqual(auditPlay(p, 1), []);
+ }
+ assert.equal(generatePlay({ action: 'Simultaneous w/ Snap', fouls: 'Two' }), null);
+ assert.equal(generatePlay({ action: 'Simultaneous w/ Snap', penalties: ['holding'] }), null);
+});
+
+test('penalty menu groups base titles without losing team/rules enforcement variants', () => {
+ const groups = penaltyGroups(); assert.equal(new Set(groups.map(g => g.label)).size, groups.length);
+ assert.deepEqual(groups.find(g => g.label === 'Pass Interference')!.ids.sort(), ['dpi', 'opi']);
+ assert.deepEqual(groups.find(g => g.label === 'Holding')!.ids.sort(), ['holding', 'psk-holding']);
+ assert.ok(groups.find(g => g.label === 'Illegal Reception')!.rules.includes('Co-Rec'));
+ assert.ok(groups.find(g => g.label === 'Diving')!.rules.includes('Unified'));
+ assert.ok(groups.filter(g => g.rules.includes('Co-Rec')).every(g => ['Illegal Advancement', 'Illegal Reception'].includes(g.label)));
+ assert.ok(!groups.some(g => /Receiving Team|Offense|Defense/.test(g.label)));
+});
+
+
+test('multiple and repeated selected fouls independently sample sensible yard lines', () => {
+ const random = rng(2026111221); let varied = 0;
+ for (let i = 0; i < 500; i++) {
+  const p = generatePlay({ variant: 'Traditional', action: 'Run', fouls: 'Four', penalties: ['holding'] }, new Set(), random)!;
+  assert.ok(p); assert.equal(p.fouls.length, 4); assert.ok(p.fouls.every(f => f.id === 'holding'));
+  if (new Set(p.fouls.map(f => f.spot)).size > 1) varied++;
+  assert.deepEqual(auditPlay(p, i + 1), []);
+ }
+ assert.ok(varied > 400, varied + '/500 have varied spots');
+});
+
+test('pass interference varies beyond the line and can occur in the receiving end zone', () => {
+ const random = rng(2026111222); let endZone = 0; const offsets = new Set<number>();
+ for (let i = 0; i < 1000; i++) {
+  const p = generatePlay({ variant: 'Traditional', action: 'Pass', fouls: 'One', penalties: ['dpi', 'opi'] }, new Set(), random)!;
+  const f = p.fouls[0]; assert.ok(f.spot > p.game.start); assert.ok(p.result.passCrossesLine); offsets.add(f.spot - p.game.start);
+  if (!p.enforcement.score) assert.equal(f.base, p.game.start); else assert.equal(f.baseLabel, 'Try spot'); assert.equal(p.enforcement.safety, null);
+  if (f.spot === p.game.length) endZone++;
+ }
+ assert.ok(offsets.size > 10); assert.ok(endZone > 0);
+});
+
+test('end-zone enforcement distinguishes the offense, defense, interference and a touchback', () => {
+ const game = baseGame({ down: 3, start: 10, target: 20 }); const result = baseResult({ end: 30 });
+ const holding = foul('holding', 'A', 'Running play', 0, game, result); const safety = enforce(game, result, [holding]);
+ assert.equal(holding.base, 0); assert.equal(safety.safety, 'B'); assert.equal(safety.spot, 50);
+ assert.match(announcement({ key: '', game, result, action: 'Run', fouls: [holding], enforcement: safety }).join(' '), /by Rule, This Is a Safety/i);
+ assert.equal(foulSpot({ key: '', game, result, action: 'Run', fouls: [holding], enforcement: safety }, holding), 'A’s End Zone');
+ for (const [id, team, at] of [['dpi', 'B', 80], ['opi', 'A', 80]] as const) {
+  const f = foul(id, team, 'Pass in flight', at, game, result); const e = enforce(game, result, [f]);
+  assert.equal(f.base, 10); assert.equal(e.safety, null); assert.equal(e.spot, id === 'dpi' ? 20 : 5);
+ }
+ const tb = baseResult({ id: 'interception', label: 'Interception · touchback', owner: 'B', changed: true, complete: false, catchSpot: 80, end: 66, newSeries: true });
+ const againstA = foul('contact', 'A', 'Return', 80, game, tb); const a = enforce(game, tb, [againstA]);
+ assert.equal(againstA.base, 66); assert.equal(a.owner, 'B'); assert.equal(a.spot, 56); assert.equal(a.safety, null);
+ const againstB = foul('contact', 'B', 'Return', 75, game, tb); const b = enforce(game, tb, [againstB]);
+ assert.equal(againstB.base, 75); assert.equal(b.spot, 77.5); assert.equal(b.safety, null);
+ const guard = foul('flag-guard', 'B', 'Return', 80, game, tb); const c = enforce(game, tb, [guard]);
+ assert.equal(c.safety, 'A'); assert.equal(c.spot, 30); assert.equal(c.owner, 'A');
+ const retreat = baseResult({ id: 'safety', end: 0, safety: 'B', complete: false });
+ const defense = foul('contact', 'B', 'Running play', 0, game, retreat); const d = enforce(game, retreat, [defense]);
+ assert.equal(defense.base, 0); assert.equal(d.spot, 10); assert.equal(d.down, 3); assert.equal(d.safety, null);
+ const punt = baseResult({ id: 'punt-return', owner: 'B', changed: true, complete: false, kickEnd: 50, catchSpot: 50, end: 35, newSeries: true });
+ const ownK = foul('holding', 'A', 'During punt', 0, game, punt); const k = enforce(game, punt, [ownK]);
+ assert.equal(ownK.base, 0); assert.equal(k.safety, 'B');
+});
+
+test('PSK fouls can occur in R’s own end zone while kick-catching interference stays at the catch', () => {
+ const random = rng(2026111223); let endZone = 0;
+ for (let i = 0; i < 300; i++) {
+  const p = generatePlay({ action: 'Punt', variant: 'Traditional', fouls: 'One', penalties: ['psk-holding'] }, new Set(), random)!;
+  const f = p.fouls[0]; assert.ok(f.spot > p.game.start + 1);
+  if (f.spot === p.game.length) { endZone++; assert.equal(p.enforcement.safety, 'A'); }
+ }
+ assert.ok(endZone > 0);
+ for (let i = 0; i < 100; i++) {
+  const p = generatePlay({ action: 'Punt', fouls: 'One', penalties: ['kci'] }, new Set(), random)!;
+  assert.equal(p.fouls[0].spot, p.result.kickEnd); assert.ok(p.fouls[0].spot < p.game.length);
+ }
+});
+
+test('touchdown announcements state the elected Try and foul timing before each report', () => {
+ for (const points of [1, 2, 3] as const) {
+  const game = baseGame({ tryPoints: points }); const result = baseResult({ id: 'touchdown', score: 'A', end: 80 });
+  const f = foul('roughing', 'B', 'Pass in flight', 30, game, result);
+  const p = { key: '', game, result, action: 'Pass' as const, fouls: [f], enforcement: enforce(game, result, [f]) };
+  const sections = announcementSections(p);
+  assert.equal(sections[0].text, `The Result of the Play Is a Touchdown. The Offense Elects to Go for ${points}.`);
+  assert.deepEqual(sections.slice(1, 3).map(s => s.label), ['When', 'Foul']);
+  assert.equal(sections[1].text, 'During the Play');
+  assert.equal(sections.find(s => s.label === 'Down')!.text, `Try for ${points}.`);
+ }
+ const game = baseGame(); const result = baseResult({ id: 'interception', changed: true, owner: 'B', score: 'B', end: 0 });
+ const before = foul('roughing', 'B', 'Pass in flight', 30, game, result);
+ const after = foul('holding', 'A', 'Return', 15, game, result);
+ const dead = foul('late-contact', 'A', 'After play', 0, game, result);
+ for (const [f, expected] of [[before, 'Before the Change of Possession'], [after, 'After the Change of Possession'], [dead, 'After the Play']] as const) {
+  const p = { key: '', game, result, action: 'Pass' as const, fouls: [f], enforcement: enforce(game, result, [f]) };
+  const sections = announcementSections(p); const index = sections.findIndex(s => s.label === 'Foul');
+  assert.equal(sections[index - 1].label, 'When'); assert.equal(sections[index - 1].text, expected);
+ }
+});
+
+test('single-opportunity penalties never repeat in filtered drills, including mixed selections', () => {
+ const limited = ['roughing', 'dpi', 'opi', 'kci', 'punt-procedure', 'unified-rush', 'tackle', 'grounding', 'illegal-forward', 'illegal-backward', 'illegal-bat', 'illegal-kick', 'advancement', 'illegal-reception', 'unified-reception', 'tamper'];
+ const random = rng(2026111241);
+ for (const id of limited) {
+  const variant = ['unified-rush', 'unified-reception'].includes(id) ? 'Unified' : ['advancement', 'illegal-reception'].includes(id) ? 'Co-Rec' : 'Traditional';
+  const action = ['kci', 'punt-procedure'].includes(id) ? 'Punt' : ['advancement', 'illegal-backward', 'illegal-kick', 'illegal-bat', 'tackle'].includes(id) ? 'Run' : 'Pass';
+  assert.equal(generatePlay({ variant, action, fouls: 'Two', penalties: [id] }, new Set(), random), null, `${id} cannot fill two slots`);
+  for (let i = 0; i < 100; i++) {
+   const p = generatePlay({ variant, action, fouls: 'Four', penalties: [id, 'holding', 'unsportsmanlike'] }, new Set(), random);
+   assert.ok(p, `${id} mixed drill`);
+   for (const singleton of limited) assert.ok(p.fouls.filter(f => f.id === singleton).length <= 1, `${singleton} repeated in ${id} drill`);
+   assert.deepEqual(auditPlay(p, i), []);
+  }
+ }
+ for (const id of ['roughing', 'dpi', 'kci', 'punt-procedure', 'unified-rush', 'tackle']) {
+  const p = generatePlay({ variant: id === 'unified-rush' ? 'Unified' : 'Traditional', action: ['kci', 'punt-procedure'].includes(id) ? 'Punt' : id === 'tackle' ? 'Run' : 'Pass', fouls: 'Random', penalties: [id] }, new Set(), random);
+  assert.ok(p, `${id} Random foul count remains usable`); assert.equal(p.fouls.length, 1); assert.equal(p.fouls[0].id, id);
+ }
+ for (const id of ['holding', 'contact', 'flag-guard', 'unsportsmanlike']) {
+  const p = generatePlay({ variant: 'Traditional', action: 'Run', fouls: 'Four', penalties: [id] }, new Set(), random);
+  assert.ok(p); assert.equal(p.fouls.length, 4); assert.ok(p.fouls.every(f => f.id === id));
+ }
+});
+
+test('replayed Tries announce their chosen point value', () => {
+ for (const tryPoints of [1, 2, 3] as const) {
+  const game = baseGame({ stage: 'Try', start: 80 - [0, 3, 10, 20][tryPoints], target: 80, down: 1, tryPoints });
+  const result = baseResult({ id: 'incomplete', complete: false, end: game.start });
+  const f = foul('roughing', 'B', 'Pass in flight', game.start, game, result);
+  const p = { key: '', game, result, action: 'Try' as const, fouls: [f], enforcement: enforce(game, result, [f]) };
+  assert.equal(announcementSections(p).find(s => s.label === 'Down')!.text, `Replay Try for ${tryPoints}.`);
+ }
+});
+
+test('Co-Rec reports next-down status after Down and assigns explicit genders to passes', () => {
+ const random = rng(2026111251); const pairs = new Set<string>(); const ids = new Set<string>();
+ for (let i = 0; i < 1500; i++) {
+  const p = generatePlay({ variant: 'Co-Rec', action: 'Pass' }, new Set(), random)!;
+  const sections = announcementSections(p); const down = sections.findIndex(s => s.label === 'Down');
+  assert.equal(sections[down + 1].label, 'Status'); assert.equal(sections[down + 1].text, `This Down Is ${p.enforcement.coStatus}.`);
+  if (p.result.id === 'sack') { assert.equal(p.result.passerGender, undefined); continue; }
+  assert.ok(['Man', 'Woman'].includes(p.result.passerGender!)); if (['spike', 'grounding'].includes(p.result.id)) assert.equal(p.result.receiverGender, undefined); else assert.ok(['Man', 'Woman'].includes(p.result.receiverGender!));
+  ids.add(p.result.id); if (p.result.receiverGender) pairs.add(`${p.result.passerGender}-${p.result.receiverGender}`);
+  if (p.result.coPair === 'man-man') assert.equal(`${p.result.passerGender}-${p.result.receiverGender}`, 'Man-Man');
+  if (p.result.coPair === 'woman-involved') assert.ok([p.result.passerGender, p.result.receiverGender].includes('Woman'));
+  assert.ok(!summarizePlay(p).details.some(d => /Woman Involved|Man → Man/.test(d)));
+ }
+ assert.equal(pairs.size, 4); for (const id of ['complete', 'incomplete', 'interception', 'touchdown', 'grounding', 'illegal-forward']) assert.ok(ids.has(id), id);
+ const p = generatePlay({ variant: 'Traditional' }, new Set(), random)!;
+ assert.ok(!announcementSections(p).some(s => s.label === 'Status'));
+});
+
+test('announcements group offensive then defensive live fouls in phase order before chronological dead fouls', () => {
+ const game = baseGame(); const result = baseResult();
+ const late = foul('late-contact', 'A', 'After play', 32, game, result);
+ const runA = foul('help', 'A', 'Running play', 31, game, result);
+ const snap = foul('shift', 'A', 'At the snap', 25, game, result);
+ const passB = foul('roughing', 'B', 'Pass in flight', 23, game, result);
+ const runB = foul('flag-removal', 'B', 'Running play', 30, game, result);
+ const during = foul('unsportsmanlike', 'B', 'During down', 30, game, result);
+ const fouls = [late, runA, runB, during, passB, snap];
+ assert.deepEqual(announcementFouls(fouls), [snap, runA, passB, runB, during, late]);
+ const p = { key: '', game, result, action: 'Pass' as const, fouls, enforcement: enforce(game, result, fouls) };
+ const rows = announcementSections(p).filter(s => s.label.startsWith('Foul'));
+ assert.match(rows[0].text, /^Illegal Shift/); assert.match(rows[1].text, /^Helping the Runner/);
+ assert.equal(announcementSignals(p)[0], 20);
+});
+
+test('clean hands and PSK require declining opponent fouls and enforce only the retained-team penalty', () => {
+ const game = baseGame({ down: 3, start: 25 });
+ const result = baseResult({ id: 'interception', changed: true, complete: false, owner: 'B', catchSpot: 60, end: 40 });
+ const first = foul('shift', 'A', 'At the snap', 25, game, result);
+ const returnFoul = foul('holding', 'B', 'Return', 50, game, result);
+ const fouls = [returnFoul, first]; const e = enforce(game, result, fouls);
+ assert.equal(e.owner, 'B'); assert.equal(e.down, 1); assert.equal(first.status, 'Declined'); assert.equal(returnFoul.status, 'Accepted'); assert.equal(e.spot, 60);
+ const dirty = [foul('opi', 'A', 'Pass in flight', 45, game, result), foul('roughing', 'B', 'Pass in flight', 23, game, result), foul('holding', 'B', 'Return', 50, game, result)];
+ const offset = enforce(game, result, dirty); assert.equal(offset.owner, 'A'); assert.ok(dirty.every(f => f.status === 'Offset')); assert.equal(offset.spot, game.start);
+ const punt = { ...result, id: 'punt-return', label: 'Punt return', kickEnd: 60 };
+ const k = foul('punt-procedure', 'A', 'During punt', 25, game, punt); const r = foul('psk-holding', 'B', 'During punt', 55, game, punt);
+ const psk = enforce(game, punt, [k, r]); assert.equal(psk.owner, 'B'); assert.equal(k.status, 'Declined'); assert.equal(r.status, 'Accepted'); assert.equal(psk.spot, 70);
+ const p = { key: '', game, result, action: 'Pass' as const, fouls, enforcement: e };
+ assert.deepEqual(announcementSections(p).filter(s => s.label === 'When').map(s => s.text), ['Before the Change of Possession', 'After the Change of Possession']);
+ for (const stage of ['Try', 'Overtime'] as const) {
+  const g = { ...game, stage }; const fs = [foul('shift', 'A', 'At the snap', 25, g, result), foul('holding', 'B', 'Return', 50, g, result)];
+  enforce(g, result, fs); assert.ok(fs.every(f => f.status === 'Offset'));
+ }
+});
+
+test('Co-Rec status ends the signal sequence with the rulebook Open or Closed image', () => {
+ for (const coStatus of ['Open', 'Closed'] as const) {
+  const game = baseGame({ variant: 'Co-Rec', coStatus }); const result = baseResult({ id: 'incomplete', complete: false }); const f = foul('shift', 'A', 'At the snap', 25, game, result);
+  const p = { key: '', game, result, action: 'Pass' as const, fouls: [f], enforcement: enforce(game, result, [f]) };
+  assert.equal(announcementSignals(p).at(-1), coStatus === 'Open' ? 40 : 41);
  }
 });

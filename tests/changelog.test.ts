@@ -21,3 +21,14 @@ test('curated Markdown supports CRLF, wrapped bullets, and empty category remova
  assert.deepEqual(notes[0].sections[0].groups,[{name:'Added',items:['First part continued.']}]);
  assert.equal(notes[0].sections[1].groups[0].items[0],'<script>plain text</script>');
 });
+
+
+test('Referee Announcement releases have their own section instead of app-wide notes', () => {
+ const notes = parseChangelog(readFileSync('CHANGELOG.md', 'utf8'));
+ for (const version of ['1.6.0', JSON.parse(readFileSync('package.json', 'utf8')).version]) {
+  const release = notes.find(release => release.version === version)!;
+  assert.ok(release.sections.some(section => section.name === 'Referee Announcement'));
+  assert.ok(!release.sections.some(section => section.name === 'Across the App'));
+ }
+ assert.ok(notes.some(release => release.sections.some(section => section.name === 'Across the App')));
+});

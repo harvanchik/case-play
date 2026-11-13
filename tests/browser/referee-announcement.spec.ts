@@ -7,6 +7,20 @@ async function ready(page: Page) {
  await expect(page.getByRole('region', { name: 'Play outcome' })).toBeVisible();
  const consent = page.getByRole('button', { name: /^Essential Cookies Only/ }); if (await consent.isVisible()) await consent.click();
 }
+async function selectControl(page: Page, label: string, value: string) {
+ if (label === 'Play type' && ['Try', 'Onside conversion'].includes(value)) return selectControl(page, 'Down filter', value);
+ if (label === 'Play type' && ['Punt', 'Run', 'Pass'].includes(value) && /Try|Onside/.test(await page.getByRole('combobox', { name: 'Down filter' }).innerText())) await selectControl(page, 'Down filter', 'Any');
+ const names: Record<string, string> = { One: 'One Foul', Two: 'Two Fouls', Three: 'Three Fouls', Four: 'Four Fouls', 'Before snap': 'Pre-Snap', 'Onside conversion': 'Onside Conversion', '3': '3rd Down', Any: label === 'Down filter' ? 'Random Down' : 'Random Play' };
+ await page.getByRole('combobox', { name: label, exact: true }).click();
+ const list = page.getByRole('listbox', { name: label, exact: true });
+ const text = names[value] ?? value;
+ if (['Rules variant', 'Play type', 'Fouls on the play', 'Down filter', 'Period filter'].includes(label)) {
+  const all = list.getByRole('option').first();
+  if (text === await all.innerText()) { if (await all.getAttribute('aria-selected') !== 'true') await all.click(); }
+  else { if (await all.getAttribute('aria-selected') !== 'true') await all.click(); await all.click(); await list.getByRole('option', { name: text, exact: true }).click(); }
+  await page.getByRole('combobox', { name: label, exact: true }).press('Escape');
+ } else await list.getByRole('option', { name: text, exact: true }).click();
+}
 const currentKey = (page: Page) => page.getByRole('region', { name: 'Play fouls' }).getAttribute('data-play-key');
 async function next(page: Page) { await page.getByRole('button', { name: 'Next play', exact: true }).click(); await ready(page); }
 async function browserProgress(page: Page, owner = 'guest', seen?: string[]) {
@@ -25,7 +39,7 @@ test('compact play facts, enforcement reveal, signals and previous/next shortcut
  await page.goto('/tools/referee-announcement'); await ready(page);
  await expect(page.locator('textarea')).toHaveCount(0);
  let first = await currentKey(page);
- await page.getByLabel('Fouls on the play').selectOption('One');
+ await selectControl(page, 'Fouls on the play', 'One');
  for (let i = 0; i < 30; i++) { first = await currentKey(page); await next(page); if (await page.getByRole('region', { name: 'Referee signals' }).getByRole('img').count()) break; }
  await expect(page.getByRole('article', { name: 'Foul 1', exact: true })).toBeVisible();
  await expect(page.getByRole('region', { name: 'Referee signals' }).getByRole('img').first()).toBeVisible();
@@ -49,9 +63,11 @@ test('compact play facts, enforcement reveal, signals and previous/next shortcut
  await page.keyboard.press('Enter'); await expect(page.getByRole('region', { name: 'Referee signals' }).getByRole('img').first()).toBeVisible();
  await page.getByRole('button', { name: 'Next play', exact: true }).focus();
  const beforeShortcut = await currentKey(page); await page.keyboard.press('ArrowRight'); await ready(page); expect(await currentKey(page)).not.toBe(beforeShortcut);
- expect(await page.getByLabel('Rules variant').locator('option').allTextContents()).toEqual(['Random', 'Traditional', 'Co-Rec', 'Unified']);
- await expect(page.getByLabel('Fouls on the play').locator('option', { hasText: /No foul/ })).toHaveCount(0);
- await page.getByLabel('Fouls on the play').selectOption('Four'); await next(page);
+ await page.getByRole('combobox', { name: 'Rules variant' }).click();
+ expect((await page.getByRole('listbox', { name: 'Rules variant' }).getByRole('option').allTextContents()).map(s => s.trim())).toEqual(['Random', 'Traditional', "Men's/Women's", 'Co-Rec', 'Unified']);
+ await page.getByRole('combobox', { name: 'Rules variant' }).press('Escape');
+ await page.getByRole('combobox', { name: 'Fouls on the play' }).click(); await expect(page.getByRole('listbox', { name: 'Fouls on the play' }).getByRole('option', { name: /No foul/ })).toHaveCount(0); await page.getByRole('combobox', { name: 'Fouls on the play' }).press('Escape');
+ await selectControl(page, 'Fouls on the play', 'Four'); await next(page);
  await expect(page.getByRole('region', { name: 'Play fouls' }).getByRole('article')).toHaveCount(4);
  await expect(page.getByRole('button', { name: 'Recent variant history' })).toHaveCount(0);
  await expect(page.locator('.play-result')).toHaveCount(0);
@@ -63,17 +79,17 @@ test('compact play facts, enforcement reveal, signals and previous/next shortcut
   const hasDQ = await row.locator('[aria-label="Disqualification"]').count();
   expect((await row.locator('.foul-facts > div').first().textContent())!.includes('#')).toBe(Boolean(hasDQ));
  }
- await page.getByLabel('Rules variant').selectOption('Unified'); await next(page);
- await expect(page.getByLabel('Play type').locator('option[value="Punt"]')).toHaveCount(0);
- await page.getByLabel('Rules variant').selectOption('Traditional');
- await page.getByLabel('Clock mechanics').selectOption('2-Minute Mechanics'); await next(page); await expect(page.locator('.period-value')).toHaveText(/2nd|4th/); await expect(page.locator('.clock-value')).toHaveText(/^1:|^0:/);
- await page.getByLabel('Clock mechanics').selectOption('Run Clock');
- await page.getByLabel('Play type').selectOption('Try'); await next(page); await expect(page.locator('.down-value')).toHaveText('Try');
- await page.getByLabel('Play type').selectOption('Onside conversion'); await next(page); await expect(page.locator('.down-value')).toHaveText('Onside Conversion');
- await page.getByLabel('Play type').selectOption('Punt'); await next(page);
+ await selectControl(page, 'Rules variant', 'Unified'); await next(page);
+ await page.getByRole('combobox', { name: 'Play type' }).click(); await expect(page.getByRole('listbox', { name: 'Play type' }).getByRole('option', { name: 'Punt', exact: true })).toHaveAttribute('aria-disabled', 'true'); await page.getByRole('combobox', { name: 'Play type' }).press('Escape');
+ await selectControl(page, 'Rules variant', 'Traditional');
+ await selectControl(page, 'Clock mechanics', '2-Minute Mechanics'); await next(page); await expect(page.locator('.period-value')).toHaveText(/2nd|4th/); await expect(page.locator('.clock-value')).toHaveText(/^1:|^0:/);
+ await selectControl(page, 'Clock mechanics', 'Run Clock');
+ await selectControl(page, 'Play type', 'Try'); await next(page); await expect(page.locator('.down-value')).toHaveText(/^Try for [123]$/);
+ await selectControl(page, 'Play type', 'Onside conversion'); await next(page); await expect(page.locator('.down-value')).toHaveText('Onside Conversion');
+ await selectControl(page, 'Play type', 'Punt'); await next(page);
  for (const row of await page.locator('.foul-row').all()) await expect(row.locator('.foul-facts > div').first()).toContainText(/Kicking Team|Receiving Team/);
  expect((await page.locator('.scoreboard, .result-facts, .foul-facts, .next-state').allTextContents()).join(' ')).not.toMatch(/[AB]’s/);
- await page.getByLabel('Play type').selectOption('Run'); await page.getByLabel('Fouls on the play').selectOption('Two');
+ await selectControl(page, 'Play type', 'Run'); await selectControl(page, 'Fouls on the play', 'Two');
  for (let i = 0; i < 50; i++) { await next(page); if (await page.locator('.foul-facts > div:nth-child(5)').getByText('Declined', { exact: true }).count()) break; }
  await expect(page.locator('.foul-facts > div:nth-child(5)').getByText('Declined', { exact: true })).toBeVisible();
  expect((await page.locator('.foul-facts > div:nth-child(4)').allTextContents()).join(' ')).not.toContain('Declined');
@@ -88,7 +104,7 @@ test('compact play facts, enforcement reveal, signals and previous/next shortcut
  await expect(page.locator('.rules-badge')).toContainText(/Men's|Women's/);
  const numbers = await page.locator('.signal-strip figure').evaluateAll(nodes => nodes.map(node => Number(node.getAttribute('data-signal'))));
  expect(numbers.indexOf(10)).toBeGreaterThan(0); expect(numbers.length).toBeGreaterThanOrEqual(2);
- await page.getByLabel('Fouls on the play').selectOption('One'); await page.getByLabel('Play type').selectOption('Before snap'); await next(page);
+ await selectControl(page, 'Fouls on the play', 'One'); await selectControl(page, 'Play type', 'Before snap'); await next(page);
  await expect(page.locator('.foul-facts > div:nth-child(3) dd')).toHaveText('—');
  await expect(page.locator('.section-badge[data-section="Foul"]')).toHaveCount(1);
  await expect(page.locator('.section-badge[data-section="Foul 1"]')).toHaveCount(0);
@@ -96,22 +112,24 @@ test('compact play facts, enforcement reveal, signals and previous/next shortcut
  await expect(page.locator('[data-app-version]')).toBeVisible();
 });
 
-test('one- through four-foul layouts fit the entire screen without scrolling or clipped facts', async ({ page }) => {
+test('one- through four-foul layouts fit the tool while the full-size footer scrolls below it', async ({ page }) => {
+ await page.addInitScript(() => { let seed = 20261112; Math.random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; }; });
  await page.goto('/tools/referee-announcement'); await ready(page);
- await page.getByLabel('Rules variant').selectOption('Traditional');
- await page.getByLabel('Play type').selectOption('Pass');
+ await selectControl(page, 'Rules variant', 'Traditional');
+ await selectControl(page, 'Play type', 'Pass');
  for (const [width, height] of [[1440, 900], [1366, 768], [1024, 768], [390, 844], [360, 740], [844, 390]]) {
   await page.setViewportSize({ width, height });
   let rowHeight = 0;
   for (const amount of ['One', 'Two', 'Three', 'Four']) {
-   await page.getByLabel('Fouls on the play').selectOption(amount); await next(page);
+   await selectControl(page, 'Fouls on the play', amount); await next(page);
+   await page.locator('main.referee-screen').evaluate(main => main.scrollTop = 0);
    await page.screenshot({ path: `tmp/referee-release-${width}x${height}-${amount}.png` });
    const sizes = await page.evaluate(() => {
     const main = document.querySelector('main')!;
-    const rects = [...document.querySelectorAll('.foul-row h3, .foul-facts, .outcome-panel, .result-facts, .signal-strip, .play-navigation button, [data-public-site-footer]')].map(node => ({ text: node.textContent?.trim().slice(0, 45), top: node.getBoundingClientRect().top, bottom: node.getBoundingClientRect().bottom }));
+    const rects = [...document.querySelectorAll('.foul-row h3, .foul-facts, .outcome-panel, .result-facts, .signal-strip, .play-navigation button')].map(node => ({ text: node.textContent?.trim().slice(0, 45), top: node.getBoundingClientRect().top, bottom: node.getBoundingClientRect().bottom }));
     return { scrollHeight: main.scrollHeight, clientHeight: main.clientHeight, scrollWidth: main.scrollWidth, width: innerWidth, rects, headerTop: document.querySelector('.dashboard-header')!.getBoundingClientRect().top, navBottom: document.querySelector('[data-public-site-nav]')!.getBoundingClientRect().bottom, outcome: document.querySelector('.outcome-panel')!.scrollHeight, outcomeHeight: document.querySelector('.outcome-panel')!.clientHeight, cards: [...document.querySelectorAll('.foul-row')].map(node => ({ height: node.clientHeight, content: node.scrollHeight, text: node.querySelector('h3')?.textContent })) };
    });
-   expect(sizes.scrollHeight, `${width}x${height} ${amount}: ${JSON.stringify(sizes)}`).toBeLessThanOrEqual(sizes.clientHeight + 1);
+   expect(sizes.scrollHeight, `${width}x${height} ${amount}: footer scroll space`).toBeGreaterThan(sizes.clientHeight);
    const firstHeight = sizes.cards[0].height;
    if (!rowHeight) rowHeight = firstHeight; else expect(Math.abs(firstHeight - rowHeight), 'foul-count independent row height').toBeLessThanOrEqual(1);
    expect(sizes.scrollWidth).toBeLessThanOrEqual(width);
@@ -173,4 +191,44 @@ test('account cap applies to stored rows, cross-device claims and private accoun
   for (const id of accounts) { await db.execute({ sql: 'DELETE FROM caseplay_account_sessions WHERE account_id=?', args: [id] }); await db.execute({ sql: 'DELETE FROM referee_practice_progress WHERE account_id=?', args: [id] }); await db.execute({ sql: 'DELETE FROM caseplay_accounts WHERE id=?', args: [id] }); }
   db.close();
  }
+});
+
+
+test('penalty and down filters combine with rules and disable unsupported Unified penalties', async ({ page }) => {
+ await page.goto('/tools/referee-announcement'); await ready(page);
+ await selectControl(page, 'Rules variant', "Men's/Women's"); await selectControl(page, 'Play type', 'Run'); await selectControl(page, 'Down filter', '3'); await selectControl(page, 'Fouls on the play', 'Four');
+ const penalty = page.getByRole('combobox', { name: 'Penalty filter' }); await penalty.click();
+ const list = page.getByRole('listbox', { name: 'Penalty filter' });
+ await list.getByRole('option', { name: 'All Penalties', exact: true }).click();
+ await list.getByRole('option').filter({ has: page.locator('.option-name', { hasText: /^Holding$/ }) }).click(); await penalty.press('Escape');
+ await next(page); await expect(page.locator('.down-value')).toHaveText('3rd Down'); await expect(page.locator('.rules-badge')).toHaveText(/Men's|Women's/);
+ await expect(page.locator('.foul-row')).toHaveCount(4); for (const row of await page.locator('.foul-description h3').all()) await expect(row).toHaveText('Holding');
+ await selectControl(page, 'Rules variant', 'Unified'); await penalty.click();
+ for (const name of ['Kick Catching Interference', 'Illegal Punt Procedure']) await expect(list.getByRole('option').filter({ has: page.locator('.option-name', { hasText: new RegExp('^' + name + '$') }) })).toHaveAttribute('aria-disabled', 'true');
+ await penalty.press('Escape'); await next(page); await expect(page.locator('.rules-badge')).toHaveText('Unified'); await expect(page.locator('.foul-row')).toHaveCount(4);
+ await page.screenshot({ path: 'tmp/referee-custom-controls-desktop.png', fullPage: true });
+ await page.setViewportSize({ width: 390, height: 844 }); await penalty.click();
+ const box = await list.boundingBox(); expect(box!.x).toBeGreaterThanOrEqual(0); expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+ await list.getByRole('option', { name: 'All Penalties', exact: true }).click();
+ await list.getByRole('option', { name: 'All Penalties', exact: true }).click();
+ await list.getByRole('option').filter({ has: page.locator('.option-name', { hasText: /^False Start$/ }) }).click(); await penalty.press('Escape');
+ await expect(page.getByRole('combobox', { name: 'Play type' })).toContainText('Random Play');
+ await expect(page.getByRole('combobox', { name: 'Fouls on the play' })).toContainText('Random');
+ await next(page); await expect(page.locator('.foul-row')).toHaveCount(1);
+ await expect(page.locator('.foul-description h3')).toHaveText('False Start');
+ await expect(page.getByRole('status')).toHaveCount(0);
+});
+
+test('hidden enforcement conceals disqualification yardage until revealed', async ({ page }) => {
+ await page.goto('/tools/referee-announcement'); await ready(page);
+ const penalty = page.getByRole('combobox', { name: 'Penalty filter' }); await penalty.click();
+ const list = page.getByRole('listbox', { name: 'Penalty filter' });
+ await list.getByRole('option', { name: 'All Penalties', exact: true }).click();
+ await list.getByRole('option').filter({ has: page.locator('.option-name', { hasText: /^Fighting$/ }) }).click(); await penalty.press('Escape');
+ await next(page); await expect(page.locator('.foul-facts [aria-label="Disqualification"]').first()).toBeVisible();
+ await page.getByRole('button', { name: 'Hide enforcement', exact: true }).click();
+ for (const indicator of await page.locator('.foul-facts [aria-label="Disqualification"]').all()) await expect(indicator).not.toBeVisible();
+ for (const yardage of await page.locator('.foul-facts > div:nth-child(4) dd').all()) await expect(yardage).toHaveText('—');
+ await page.getByRole('button', { name: 'Show enforcement', exact: true }).click();
+ await expect(page.locator('.foul-facts [aria-label="Disqualification"]').first()).toBeVisible();
 });

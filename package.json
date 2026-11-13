@@ -1,6 +1,6 @@
 {
 	"name": "case-play",
-	"version": "1.6.2",
+	"version": "1.7.0",
 	"private": true,
 	"scripts": {
 		"version:patch": "npm version patch --no-git-tag-version",
@@ -12,6 +12,7 @@
 		"build": "svelte-kit sync && vite build",
 		"check": "svelte-check --tsconfig ./tsconfig.json",
 		"test": "tsx --test tests/*.test.ts",
+		"audit:referee": "tsx scripts/audit-referee-announcement.ts",
 		"test:e2e": "playwright test",
 		"db:generate": "drizzle-kit generate",
 		"db:migrate": "tsx scripts/migrate.ts",

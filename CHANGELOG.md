@@ -1,5 +1,42 @@
 # Changelog
 
+## v1.7.0 — 2026-11-13
+
+### Referee Announcement
+
+#### Added
+
+- Referee Announcement now offers Men’s/Women’s rules, down choices including Try and Onside Conversion, and Pre-Snap and Simultaneous w/ Snap practice.
+- Customize drills with keyboard-accessible checkbox multi-selects for Rules, Play, Fouls, Down and Period, plus a penalty picker with unique foul titles, ruleset labels, square green checks and an All Penalties option that checks every enabled foul, supports individual exclusions, and clears all checks when unchecked. Every foul stays within the selected penalties, and unsupported choices are disabled.
+
+#### Changed
+
+- Changing a practice filter automatically resets conflicting selections to their defaults while preserving compatible choices.
+- Matched the title styling to Play Builder, standardized filter widths and menu alignment, and added a reset button for all filters.
+- Co-Rec announcements include the next down’s Open/Closed status after Down with its signal as the final image, and pass details name the passer and receiver with blue text for men and yellow text for women.
+- The full-size footer now scrolls into view below the tool, matching Play Builder.
+- The scoreboard spells out Overtime, and all filter inputs and both icon buttons share one row.
+- The scoreboard now shows Try point values and identifies fourth-down punts; the result row places the play result directly beside the rules badge.
+- Enlarged foul values and matching labels, aligned values with foul titles, and colored offense/kicking roles red and defense/receiving roles blue.
+
+#### Fixed
+
+- Foul reports now follow offensive live fouls, defensive live fouls and dead-ball fouls in phase order. Possession-change drills now regularly combine fouls before and after the turnover, including clean-hands and PSK enforcement.
+- Prevented duplicate reports for a single pass, kick, early rush or terminal tackle while retaining repeatable fouls such as holding.
+- Hiding enforcement also hides disqualification indicators in the penalty yardage.
+- Replayed Tries announce “Replay Try for” the selected point value.
+- Touchdown announcements state the offense’s chosen point value, announce “Try for” that value, and include foul timing before the reports.
+- Completed Try and onside-conversion results appear before penalty reports, followed by the next down. First-down announcements omit team letters, and loss-of-down turnovers explicitly announce a turnover on downs.
+- Corrected occasional completed-pass and blocked-punt catch locations, and Unified first-down awards and line-to-gain markers after multiple penalties.
+- Fouls now occur at independently chosen locations that fit the play, including end zones, with the appropriate safety, touchback and previous-spot enforcement.
+- Corrected clean-hands rulings with three or four fouls, receiving-team possession after eligible kicking-team fouls, and live equipment-foul enforcement.
+- Unified dead-ball penalties no longer add down consequences, and defenders no longer receive flag-belt tampering drills.
+- Referee Announcement now shows touchdown, touchback, safety and earned first-down signals in announcement order, keeps foul reports together, and finishes unsuccessful attempts with the no-score signal.
+- Corrected overtime touchdown announcements, Co-Rec status after a nullified possession change, safety wording, and clock instructions during untimed attempts and at 2:00.
+- Referee Announcement no longer pairs pass interference on both teams in one play.
+- Offset live fouls omit yardage, and accepted penalties use acceptance wording before yardage whenever another penalty is declined.
+- Foul titles omit “Personal Foul” except for dead-ball fouls whose titles include it.
+
 ## v1.6.2 — 2026-11-11
 
 ### Play Builder
@@ -23,7 +60,7 @@
 
 ## v1.6.0 — 2026-11-11
 
-### Across the App
+### Referee Announcement
 
 #### Added
 

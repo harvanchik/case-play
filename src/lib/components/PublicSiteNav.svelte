@@ -33,7 +33,7 @@
 		label="Other Tools"
 		href="/tools/referee-announcement"
 		align="left"
-		items={[{ label: 'Referee Announcement', href: '/tools/referee-announcement' }]}
+		items={[{ label: 'Referee Announcement', href: '/tools/referee-announcement', isNew: true }]}
 	/>
 	<a href="/about" class="nav-link underline-offset-4">About</a>
 	<a href="/contact" class="nav-link underline-offset-4">Contact</a>

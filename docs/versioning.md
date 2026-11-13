@@ -26,7 +26,7 @@ The footer updates automatically from `package.json`; selecting the SemVer categ
 
 ## User-facing changelog
 
-Put newest releases first. Write short, everyday-language bullets describing what users can do or what works better. Avoid developer terminology, internal refactors, commit IDs, and testing details. Separate Play Builder from Case Plays; put general updates under Across the App. Omit areas/categories with no changes instead of filling them with “no changes” notes.
+Put newest releases first. Write short, everyday-language bullets describing what users can do or what works better. Avoid developer terminology, internal refactors, commit IDs, and testing details. Separate Play Builder, Case Plays, and Referee Announcement into their own sections. Reserve Across the App for updates that apply to multiple tools or the application as a whole. Omit areas/categories with no changes instead of filling them with “no changes” notes.
 
 Use this Markdown structure (headings and plain-text bullets are rendered as structured page content, without raw HTML):
 

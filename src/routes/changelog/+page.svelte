@@ -10,7 +10,7 @@
 
 <svelte:head>
  <title>What’s New | CasePlay.org</title>
- <meta name="description" content="See what’s new in the CasePlay Play Builder, case plays, and the rest of the app."/>
+ <meta name="description" content="See what’s new in the CasePlay Play Builder, Case Plays, Referee Announcement, and the rest of the app."/>
 </svelte:head>
 
 <main class="min-h-screen bg-stone-100 text-stone-800">

@@ -6,6 +6,7 @@
 		danger?: boolean;
 		disabled?: boolean;
 		suffix?: string;
+		isNew?: boolean;
 	};
 </script>
 
@@ -77,6 +78,7 @@
 							class={`nav-dropdown-item block px-3 py-2 underline-offset-4 focus-visible:bg-stone-100 focus-visible:underline ${align === 'right' ? 'text-right' : 'text-left'} ${item.danger ? 'nav-dropdown-danger' : 'text-stone-800'}`}
 						>
 							{item.label}
+							{#if item.isNew}<span class="ml-2 inline-block bg-red-600 px-1 align-middle text-[8px] leading-3 font-black text-white">NEW</span>{/if}
 						</a>
 					{/if}
 				{/if}
