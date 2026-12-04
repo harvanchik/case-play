@@ -162,7 +162,7 @@
        <div><dt>When</dt><dd>{foul.phase === 'During down' ? 'During the Down' : foul.phase === 'After play' ? 'After Play' : foul.phase === 'Before snap' ? 'Pre-Snap' : ballStatus(foul)}</dd></div>
        <div><dt>Spot of Foul</dt><dd>{showsFoulSpot(foul) ? foulSpot(current, foul) : '—'}</dd></div>
        <div><dt>Yardage</dt><dd>{#if showEnforcement}{foul.yards} Yards{#if foul.disqualified} + <span class="disqualified" aria-label="Disqualification">DQ</span>{/if}{:else}—{/if}</dd></div>
-       <div><dt>Offending Team</dt><dd class:accepted={foul.status === 'Accepted'} class:declined={foul.status === 'Declined'} class:offset={foul.status === 'Offset'}>{foul.status}</dd></div>
+       <div><dt>Accept / Decline</dt><dd class:accepted={foul.status === 'Accepted'} class:declined={foul.status === 'Declined'} class:offset={showEnforcement && foul.status === 'Offset'}>{!showEnforcement && foul.status === 'Offset' ? '—' : foul.status}</dd></div>
        <div><dt>Calling Official</dt><dd>{foul.callingOfficial}</dd></div>
       </dl>
      </article>
@@ -227,9 +227,9 @@
  .foul-board { display: grid; grid-template-rows: repeat(4, minmax(0, 1fr)); gap: 6px; min-height: 0; }
  .foul-row { border: 1px solid #d6d3d1; background: rgb(255 255 255 / 85%); display: grid; grid-template-columns: 38px minmax(180px, 1fr) minmax(0, 2.5fr); align-items: start; align-content: center; gap: 8px; padding: 5px 9px; min-height: 0; min-width: 0; }
  .penalty-bullet { align-self: center; width: 35px; height: 40px; object-fit: contain; }
- .foul-description { padding-top: calc(var(--label-size) * 1.2 + 4px); display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; }
+ .foul-description { align-self: center; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; }
  .foul-description h3 { font-size: var(--fact-size); font-weight: 750; line-height: 1.15; }
- .timing-tag { display: inline-block; font-size: 7px; font-weight: 750; text-transform: uppercase; color: #57534e; background: #f5f5f4; border: 1px solid #d6d3d1; padding: 2px 4px; white-space: nowrap; }
+ .timing-tag { display: inline-block; font-size: 7px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; color: #57534e; background: #f5f5f4; border: 1px solid #d6d3d1; padding: 2px 4px; white-space: nowrap; }
  .timing-tag.dead { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
  .disqualified { font-size: inherit; color: #b91c1c; }
  .foul-facts { display: grid; grid-template-columns: .95fr 1.1fr .85fr .9fr 1fr 1fr; gap: 7px; min-width: 0; }
@@ -289,7 +289,7 @@
   .result-facts { padding: 4px 6px; gap: 1px 7px; } .result-facts > span { font-size: 13px; } .result-facts small { font-size: 8px; }
   .foul-board { gap: 4px; }
   .foul-row { grid-template-columns: 18px minmax(0, 1fr); grid-template-rows: auto auto; gap: 2px 4px; padding: 2px 4px; }
-  .penalty-bullet { grid-column: 1; grid-row: 1 / 3; width: 18px; height: 25px; }
+  .penalty-bullet { grid-column: 1; grid-row: 1; width: 18px; height: 18px; }
   .foul-description { padding-top: 0; gap: 2px 4px; } .timing-tag { font-size: 5px; padding: 1px 2px; } .disqualified { font-size: inherit; }
   .foul-facts { grid-column: 2; grid-template-columns: .9fr 1.45fr .75fr .75fr .9fr 1fr; gap: 3px; } .foul-facts dt { letter-spacing: 0; } .foul-facts dd { margin-top: 3px; }
   .enforcement-strip { padding: 4px 6px; } .enforcement-strip h2 { margin-bottom: 2px; } .announcement-line { grid-template-columns: 68px minmax(0, 1fr); gap: 4px; } .section-badge { font-size: inherit; padding: 1px 2px; } .announcement-line + .announcement-line { margin-top: 2px; } .spoken-announcement { font-size: 9.9px; line-height: 1.25; }
@@ -300,7 +300,8 @@
 
 
  }
- @media (max-width: 640px) and (max-height: 800px) { .play-dashboard { --announcement-height: 140px; } }
+ @media (max-width: 640px) and (max-height: 800px) { .play-dashboard { --announcement-height: 128px; } }
+ @media (max-width: 380px) { .play-dashboard { --fact-size: 11px; --label-size: 8px; } }
  @media (max-height: 500px) and (min-width: 641px) {
   .play-dashboard { --announcement-height: 80px; --signals-height: 23px; padding: 2px 8px; gap: 2px; grid-template-rows: auto auto auto 22px minmax(0, 1fr) var(--announcement-height) auto; }
   .dashboard-header { padding-bottom: 0; }
@@ -310,7 +311,7 @@
   .scoreboard > div { padding: 2px; } .scoreboard dd { font-size: 15px; } dt { font-size: 6px; }
   .result-facts { padding: 2px 5px; gap: 2px 6px; } .result-facts > span { font-size: 12px; } .result-facts small { font-size: 7px; }
   .foul-board { gap: 1px; } .foul-row { padding-top: 0; padding-bottom: 0; grid-template-columns: 19px minmax(145px, .85fr) minmax(0, 2.6fr); padding: 0 4px; gap: 4px; } .penalty-bullet { width: 18px; height: 21px; }
-  .foul-description { padding-top: 6px; } .foul-description h3 { font-size: 9px; } .timing-tag { font-size: 5px; padding: 0 2px; } .disqualified { font-size: inherit; } .foul-facts dt { font-size: 5px; line-height: 1; } .foul-facts dd { font-size: 8px; line-height: 1.05; margin-top: 1px; }
+  .foul-description h3 { font-size: 9px; } .timing-tag { font-size: 5px; padding: 0 2px; } .disqualified { font-size: inherit; } .foul-facts dt { font-size: 5px; line-height: 1; } .foul-facts dd { font-size: 8px; line-height: 1.05; margin-top: 1px; }
   .enforcement-strip { padding: 2px 5px; } .enforcement-strip h2 { line-height: 1; font-size: 6px; margin-bottom: 1px; } .announcement-line { grid-template-columns: 64px minmax(0, 1fr); gap: 4px; } .section-badge { font-size: inherit; padding: 0 2px; } .announcement-line + .announcement-line { margin-top: 1px; } .spoken-announcement { font-size: 8.8px; line-height: 1.1; }
   .spoken-announcement:has(.announcement-line:nth-child(n+8)) { column-count: 2; column-gap: 8px; }
   .announcement-line { break-inside: avoid; }

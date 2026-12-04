@@ -249,3 +249,9 @@ Verification: 85 tests passed, including 1,600 newly generated four-foul mixed-s
 - Verified footer styling against Play Builder at 1440×1100 and 1200×800, tool navigation within the initial viewport, and scrolling to the complete footer/version link. Updated layout checks to allow the intentional footer scroll area.
 
 - Follow-up verification: the one-to-four-foul layout audit now uses a reproducible browser random seed and passes at 1440×900, 1366×768, 1024×768, 390×844, 360×740 and 844×390. The navigation row sizes to its buttons; compact screens reserve sufficient space for foul rows and use tighter announcement spacing. The shared footer remains full size at every breakpoint.
+
+### December 4 — Declined-first announcements
+
+Declined fouls are announced before all remaining foul reports, in phase order across teams. Reports within the same phase retain their original order. Accepted reports retain their existing live-team and dead-phase ordering. Timing rows and signals follow the same spoken order. Hidden enforcement now uses the Accept / Decline heading and conceals Offset text while keeping Accepted and Declined visible.
+
+Release verification (December 4): 202 unit tests passed, one skipped; all six Chrome flows passed across the initial run and corrected checks, including six viewport sizes. Svelte reported zero errors and warnings. Compact phones use smaller fact text and a balanced announcement area so four foul reports fit without clipping while preserving the centered title/icon alignment.

@@ -747,6 +747,10 @@ const phaseOrder: Record<Phase, number> = { 'Before snap': 0, 'At the snap': 1, 
 export function announcementFouls(fouls: Foul[]): Foul[] {
  // Stable sorting retains report order when events share a known phase.
  return [...fouls].sort((a, b) => {
+  if (a.status === 'Declined' || b.status === 'Declined') {
+   if (a.status !== b.status) return a.status === 'Declined' ? -1 : 1;
+   return phaseOrder[a.phase] - phaseOrder[b.phase];
+  }
   const group = (f: Foul) => f.timing === 'Dead ball' ? 2 : f.team === 'A' ? 0 : 1;
   return group(a) - group(b) || phaseOrder[a.phase] - phaseOrder[b.phase];
  });

@@ -15,7 +15,10 @@ export function auditPlay(p: GeneratedPlay, index: number): AuditFinding[] {
  for (let i = 1; i < ordered.length; i++) {
   const prev = ordered[i - 1]; const next = ordered[i];
   const group = (f: typeof prev) => f.timing === 'Dead ball' ? 2 : f.team === 'A' ? 0 : 1;
-  check(group(prev) < group(next) || group(prev) === group(next) && phaseRank[prev.phase] <= phaseRank[next.phase], 'announcement-order', prev.id + ' before ' + next.id);
+  const correct = prev.status === 'Declined'
+   ? next.status !== 'Declined' || phaseRank[prev.phase] <= phaseRank[next.phase]
+   : next.status !== 'Declined' && (group(prev) < group(next) || group(prev) === group(next) && phaseRank[prev.phase] <= phaseRank[next.phase]);
+  check(correct, 'announcement-order', prev.id + ' before ' + next.id);
  }
  if (g.variant !== 'Unified' && g.stage === 'Scrimmage' && r.changed && live.some(f => f.team === 'A') && live.some(f => f.team === 'B')) {
   const dirty = live.some(f => f.team === 'B' && f.phase !== 'Return' && f.special !== 'psk');

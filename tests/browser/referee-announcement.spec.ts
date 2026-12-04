@@ -94,8 +94,8 @@ test('compact play facts, enforcement reveal, signals and previous/next shortcut
  await expect(page.locator('.foul-facts > div:nth-child(5)').getByText('Declined', { exact: true })).toBeVisible();
  expect((await page.locator('.foul-facts > div:nth-child(4)').allTextContents()).join(' ')).not.toContain('Declined');
  await expect(page.locator('.next-state')).toHaveCount(0);
- await expect(page.locator('.enforcement-toggle')).toHaveText('');
- await expect(page.locator('.enforcement-toggle svg')).toHaveCount(1);
+ await expect(page.getByRole('button', { name: 'Hide enforcement', exact: true })).toHaveText('');
+ await expect(page.getByRole('button', { name: 'Hide enforcement', exact: true }).locator('svg')).toHaveCount(1);
  await expect(page.locator('.spoken-announcement p').last()).toBeVisible();
  await expect(page.locator('.section-badge').last()).toHaveText(/Down|Clock/);
  const typeSizes = await page.locator('.announcement-line').first().evaluate(row => [getComputedStyle(row.querySelector('.section-badge')!).fontSize, getComputedStyle(row.querySelector('p')!).fontSize]);
@@ -123,7 +123,7 @@ test('one- through four-foul layouts fit the tool while the full-size footer scr
   for (const amount of ['One', 'Two', 'Three', 'Four']) {
    await selectControl(page, 'Fouls on the play', amount); await next(page);
    await page.locator('main.referee-screen').evaluate(main => main.scrollTop = 0);
-   await page.screenshot({ path: `tmp/referee-release-${width}x${height}-${amount}.png` });
+   await page.screenshot({ path: `tmp/referee-publish-final-${width}x${height}-${amount}.png` });
    const sizes = await page.evaluate(() => {
     const main = document.querySelector('main')!;
     const rects = [...document.querySelectorAll('.foul-row h3, .foul-facts, .outcome-panel, .result-facts, .signal-strip, .play-navigation button')].map(node => ({ text: node.textContent?.trim().slice(0, 45), top: node.getBoundingClientRect().top, bottom: node.getBoundingClientRect().bottom }));
@@ -140,7 +140,7 @@ test('one- through four-foul layouts fit the tool while the full-size footer scr
    for (const rect of sizes.rects) { expect(rect.top, JSON.stringify(rect)).toBeGreaterThanOrEqual(0); expect(rect.bottom, `${width}x${height}: ${JSON.stringify(rect)}`).toBeLessThanOrEqual(height + 1); }
    for (const card of sizes.cards) expect(card.content, `${width}x${height} ${amount}: ${JSON.stringify(card)}`).toBeLessThanOrEqual(card.height + 1);
   }
-  await page.screenshot({ path: `tmp/referee-release-${width}x${height}-final.png` });
+  await page.screenshot({ path: `tmp/referee-publish-final-${width}x${height}-final.png` });
  }
 });
 

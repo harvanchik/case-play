@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.7.1 — 2026-12-04
+
+### Referee Announcement
+
+#### Fixed
+
+- Announce declined penalties in occurrence order before accepted penalties, with timing labels and signals following the same order.
+- Renamed the decision column to Accept / Decline and concealed Offset when enforcement is hidden, while keeping Accepted and Declined visible.
+- Centered foul titles with their flag icons on desktop and mobile and improved LIVE/DEAD badge spacing.
+
 ## v1.7.0 — 2026-11-13
 
 ### Referee Announcement

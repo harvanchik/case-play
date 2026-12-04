@@ -253,15 +253,15 @@ test('Unified has no punts, no run-zone carries or returns, and uses LOS enforce
  }
 });
 
-test('announcement orders offense then defense chronologically, followed by dead fouls', () => {
+test('announcement puts declines first, followed by accepted live and dead fouls', () => {
  const game = baseGame(); const result = baseResult();
  const accepted = foul('motion', 'A', 'At the snap', 25, game, result);
  const declined = foul('holding', 'A', 'Running play', 30, game, result); declined.status = 'Declined';
  const after = foul('late-contact', 'B', 'After play', 32, game, result);
  const during = foul('illegal-equipment', 'A', 'During down', 30, game, result);
  const fouls = [accepted, after, declined, during]; const p = { key: '', game, result, action: 'Pass' as const, fouls, enforcement: enforce(game, result, fouls) };
- const text = announcement(p); assert.match(text[1], /^Illegal Motion.*Accepted/);
- assert.match(text[2], /^Holding.*Declined/); assert.ok(!text[2].includes('Yards'));
+ const text = announcement(p); assert.match(text[1], /^Holding.*Declined/); assert.ok(!text[1].includes('Yards'));
+ assert.match(text[2], /^Illegal Motion.*Accepted/);
  assert.match(text[3], /^During the Down, Dead Ball/); assert.match(text[4], /^After the Play/);
  assert.match(text.at(-1)!, /Down/); assert.ok(!text.at(-1)!.includes('Chosen'));
  for (let i = 0; i < 100; i++) { const punt = generatePlay({ action: 'Punt' }, new Set(), rng(i + 1))!; const s = summarizePlay(punt); assert.ok(!/[AB]’s/.test(s.title + s.details.join(' '))); }
@@ -1062,4 +1062,20 @@ test('Co-Rec status ends the signal sequence with the rulebook Open or Closed im
   const p = { key: '', game, result, action: 'Pass' as const, fouls: [f], enforcement: enforce(game, result, [f]) };
   assert.equal(announcementSignals(p).at(-1), coStatus === 'Open' ? 40 : 41);
  }
+});
+
+test('all declined fouls precede accepted fouls in stable occurrence order across teams', () => {
+ const game = baseGame(); const result = baseResult();
+ const accepted = foul('formation', 'A', 'At the snap', 25, game, result);
+ const early = foul('roughing', 'B', 'Pass in flight', 24, game, result); early.status = 'Declined';
+ const later = foul('help', 'A', 'Running play', 30, game, result); later.status = 'Declined';
+ const samePhase = foul('holding', 'B', 'Running play', 31, game, result); samePhase.status = 'Declined';
+ const dead = foul('unsportsmanlike', 'B', 'After play', 32, game, result);
+ const fouls = [accepted, later, early, samePhase, dead];
+ assert.deepEqual(announcementFouls(fouls), [early, later, samePhase, accepted, dead]);
+ const p = { key: '', game, result, action: 'Pass' as const, fouls, enforcement: enforce(game, result, fouls) };
+ const rows = announcementSections(p).filter(s => s.label.startsWith('Foul'));
+ assert.ok(rows.slice(0, 3).every(s => s.text.includes('That Penalty Is Declined')));
+ assert.ok(rows.slice(3).every(s => s.text.includes('That Penalty Is Accepted')));
+ assert.equal(announcementSignals(p)[0], 34);
 });
